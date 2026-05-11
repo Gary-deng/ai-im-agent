@@ -384,3 +384,20 @@ a { text-decoration: none; color: inherit; }
 .btn-sm:hover { background: #e2e8f0; }
 .btn-sm.btn-primary { background: linear-gradient(135deg, #667eea, #764ba2); color: #fff; border-color: transparent; }
 .btn-sm.btn-primary:hover { opacity: .9; }
+
+/* ════════════════════════════════════════════════════════
+   Thinking 动画（Agent 思考中指示器）
+   ════════════════════════════════════════════════════════ */
+.thinking-indicator { display: flex; align-items: center; gap: 5px; padding: 4px 2px; min-height: 24px; }
+.thinking-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: #a78bfa;
+  animation: thinking-bounce 1.2s ease-in-out infinite;
+}
+.thinking-dot:nth-child(1) { animation-delay: 0s; }
+.thinking-dot:nth-child(2) { animation-delay: 0.2s; }
+.thinking-dot:nth-child(3) { animation-delay: 0.4s; }
+@keyframes thinking-bounce {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.5; }
+  30%           { transform: translateY(-6px); opacity: 1; }
+}

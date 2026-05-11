@@ -12,5 +12,5 @@ class UserMessage(BaseModel):
 class FeedbackMessage(BaseModel):
     turn_id: str
     feedback: str
-    session_id: str
-    user_id: str
+    session_id: str | None = None
+    user_id: str | None = None

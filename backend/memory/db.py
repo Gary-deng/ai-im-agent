@@ -97,7 +97,7 @@ CREATE_SQL = [
         kb_must_cite    INTEGER DEFAULT 0,
         web_search_enabled INTEGER DEFAULT 0,
         web_search_quota   INTEGER DEFAULT 20,
-        daily_call_budget  INTEGER DEFAULT 200,
+        daily_quota        INTEGER DEFAULT 200,
         visibility      TEXT DEFAULT 'private',
         status          TEXT NOT NULL DEFAULT 'active',
         created_at      DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -337,7 +337,7 @@ async def init_db() -> None:
             ("turn_logs", "conversation_id", "ALTER TABLE turn_logs ADD COLUMN conversation_id TEXT"),
             ("agent_invocation_logs", "user_message", "ALTER TABLE agent_invocation_logs ADD COLUMN user_message TEXT"),
             ("agent_invocation_logs", "agent_reply", "ALTER TABLE agent_invocation_logs ADD COLUMN agent_reply TEXT"),
-            ("agents", "daily_quota", "ALTER TABLE agents ADD COLUMN daily_quota INTEGER DEFAULT 0"),
+            ("agents", "daily_quota", "ALTER TABLE agents ADD COLUMN daily_quota INTEGER DEFAULT 200"),
         ]
         for table, col, sql in migrations:
             try:
@@ -347,4 +347,14 @@ async def init_db() -> None:
                     await db.execute(sql)
             except Exception:
                 pass
+        # 将旧 daily_call_budget 的值迁移至 daily_quota（若两列同时存在）
+        try:
+            cur = await db.execute("PRAGMA table_info(agents)")
+            agent_cols = [row[1] for row in await cur.fetchall()]
+            if "daily_call_budget" in agent_cols and "daily_quota" in agent_cols:
+                await db.execute(
+                    "UPDATE agents SET daily_quota = daily_call_budget WHERE daily_quota = 0 AND daily_call_budget > 0"
+                )
+        except Exception:
+            pass
         await db.commit()

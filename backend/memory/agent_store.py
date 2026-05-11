@@ -18,7 +18,7 @@ class AgentStore:
                    (id, owner_id, name, avatar_url, description, welcome_message,
                     system_prompt, model_id, temperature, max_tokens,
                     tools_config, kb_ids, kb_top_k, kb_must_cite,
-                    web_search_enabled, web_search_quota, daily_call_budget,
+                    web_search_enabled, web_search_quota, daily_quota,
                     visibility, status, created_at, updated_at)
                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
@@ -37,7 +37,7 @@ class AgentStore:
                     1 if data.get("kb_must_cite") else 0,
                     1 if data.get("web_search_enabled") else 0,
                     data.get("web_search_quota", 20),
-                    data.get("daily_call_budget", 200),
+                    data.get("daily_quota", data.get("daily_call_budget", 200)),
                     data.get("visibility", "private"),
                     "active",
                     now, now,
@@ -87,7 +87,7 @@ class AgentStore:
         for key in (
             "name", "avatar_url", "description", "welcome_message",
             "system_prompt", "model_id", "temperature", "max_tokens",
-            "kb_top_k", "web_search_quota", "daily_call_budget", "visibility",
+            "kb_top_k", "web_search_quota", "daily_quota", "visibility",
         ):
             if key in data:
                 fields.append(f"{key} = ?")

@@ -13,7 +13,7 @@ interface Props {
 }
 
 export function MessageThread({ convId, agentId, isGroup, onFeedback, onSend }: Props) {
-  const { getMessages, streamingText, addMessage, messages } = useChatStore();
+  const { getMessages, streamingText, isStreaming, addMessage, messages } = useChatStore();
   const currentUserId = useAuthStore((s) => s.user?.id);
   const msgs = getMessages(convId);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -58,7 +58,7 @@ export function MessageThread({ convId, agentId, isGroup, onFeedback, onSend }: 
   // 新消息自动滚底
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [msgs.length, streamingText]);
+  }, [msgs.length, streamingText, isStreaming]);
 
   return (
     <div className="message-thread">
@@ -79,6 +79,20 @@ export function MessageThread({ convId, agentId, isGroup, onFeedback, onSend }: 
           onFeedback={msg.role === "assistant" ? onFeedback : undefined}
         />
       ))}
+
+      {/* 等待回复中：Thinking 动画（已发送但尚无流式内容） */}
+      {isStreaming && !streamingText && (
+        <div className="bubble-wrap assistant">
+          <div className="bubble assistant">
+            <span className="bubble-avatar">🤖</span>
+            <div className="bubble-body thinking-indicator">
+              <span className="thinking-dot" />
+              <span className="thinking-dot" />
+              <span className="thinking-dot" />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 流式输出气泡 */}
       {streamingText && (

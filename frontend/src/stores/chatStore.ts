@@ -26,6 +26,7 @@ interface ChatState {
   activeConvId: string | null;
   messages: Record<string, Message[]>;
   streamingText: string;
+  isStreaming: boolean;
   route: string;
 
   setConversations: (convs: Conversation[]) => void;
@@ -33,6 +34,7 @@ interface ChatState {
   addMessage: (convId: string, msg: Message) => void;
   appendChunk: (chunk: string) => void;
   finalizeStream: (convId: string, text: string, turnId?: string) => void;
+  setStreaming: (v: boolean) => void;
   setRoute: (r: string) => void;
   getMessages: (convId: string) => Message[];
 }
@@ -42,6 +44,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   activeConvId: null,
   messages: {},
   streamingText: "",
+  isStreaming: false,
   route: "",
 
   setConversations: (convs) => set({ conversations: convs }),
@@ -56,7 +59,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     })),
 
   appendChunk: (chunk) =>
-    set((s) => ({ streamingText: s.streamingText + chunk })),
+    set((s) => ({ streamingText: s.streamingText + chunk, isStreaming: true })),
 
   finalizeStream: (convId, text, turnId) => {
     set((s) => {
@@ -69,6 +72,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       };
       return {
         streamingText: "",
+        isStreaming: false,
         messages: {
           ...s.messages,
           [convId]: [...(s.messages[convId] || []), newMsg],
@@ -77,6 +81,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     });
   },
 
+  setStreaming: (v) => set({ isStreaming: v }),
   setRoute: (r) => set({ route: r }),
 
   getMessages: (convId) => get().messages[convId] || [],

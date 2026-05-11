@@ -2,9 +2,10 @@ import { useEffect, useRef, useCallback } from "react";
 import { api } from "../api/client";
 import { useChatStore } from "../stores/chatStore";
 
+
 export function useChatSocket() {
   const wsRef = useRef<WebSocket | null>(null);
-  const { addMessage, appendChunk, finalizeStream, setRoute } = useChatStore();
+  const { addMessage, appendChunk, finalizeStream, setRoute, setStreaming } = useChatStore();
   const streamBufferRef = useRef("");
   const activeConvRef = useRef<string>("");
   // 消息队列：WS 未就绪时缓存，连接后重发
@@ -60,15 +61,21 @@ export function useChatSocket() {
         }
 
         case "error":
-          // 显示服务端错误
+          // 显示服务端错误，同时关闭 streaming 状态
           if (convId) {
             finalizeStream(convId, `⚠️ 服务器错误：${data.message || "未知错误"}`, undefined);
+          } else {
+            setStreaming(false);
           }
+          break;
+
+        case "routing":
+          // 路由开始，标记为正在等待回复
+          setStreaming(true);
           break;
 
         case "tool_call_start":
         case "tool_call_done":
-        case "routing":
         case "turn_done":
           break;
 
@@ -109,7 +116,7 @@ export function useChatSocket() {
     ws.onclose = () => {
       setTimeout(connect, 3000); // 断线自动重连
     };
-  }, [addMessage, appendChunk, finalizeStream, setRoute, flushQueue]);
+  }, [addMessage, appendChunk, finalizeStream, setRoute, setStreaming, flushQueue]);
 
   useEffect(() => {
     connect();
@@ -144,6 +151,7 @@ export function useChatSocket() {
       });
 
       streamBufferRef.current = "";
+      setStreaming(true);
 
       const payload = JSON.stringify({
         type: "chat_message",
@@ -167,7 +175,7 @@ export function useChatSocket() {
         }
       }
     },
-    [addMessage, connect]
+    [addMessage, connect, setStreaming]
   );
 
   const sendFeedback = useCallback(
