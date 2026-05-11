@@ -1,0 +1,85 @@
+"""根据 Agent 配置，动态组装该 Agent 的工具集（OpenAI function call 格式）。"""
+
+from .tool_registry import _REGISTRY, ToolSpec
+
+
+def assemble_tools(agent_cfg: dict) -> list[dict]:
+    """
+    agent_cfg: agents 表中的一行，工具权限存在 tools_config（dict）中。
+
+    返回 OpenAI tool schemas 列表。
+    """
+    tools_config: dict = agent_cfg.get("tools_config") or {}
+    assembled: list[dict] = []
+
+    for tool_name, spec in _REGISTRY.items():
+        perm = tools_config.get(spec.permission_key)
+        if not perm:
+            continue
+        assembled.append({
+            "type": "function",
+            "function": {
+                "name": spec.name,
+                "description": spec.description,
+                "parameters": spec.parameters,
+            },
+        })
+
+    # 如果 Agent 绑定了知识库，动态注入 search_knowledge_base（即使未在 tools_config 中勾选）
+    kb_ids: list = agent_cfg.get("kb_ids") or []
+    if kb_ids and "search_knowledge_base" not in [t["function"]["name"] for t in assembled]:
+        top_k = agent_cfg.get("kb_top_k", 3)
+        assembled.append({
+            "type": "function",
+            "function": {
+                "name": "search_knowledge_base",
+                "description": (
+                    f"在绑定的知识库中检索相关信息（top_k={top_k}）。"
+                    "当问题涉及业务知识或专业内容时必须调用。"
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {"query": {"type": "string", "description": "检索关键词或问题"}},
+                    "required": ["query"],
+                },
+            },
+        })
+
+    return assembled
+
+
+def build_system_prompt(agent_cfg: dict) -> str:
+    """将 Agent 配置中的各项规则拼接进 system prompt。"""
+    parts: list[str] = []
+
+    base_prompt = (agent_cfg.get("system_prompt") or "").strip()
+    if base_prompt:
+        parts.append(base_prompt)
+    else:
+        parts.append("你是一个智能 IM 助手，可以帮助用户解答问题、完成任务。请用简洁专业的语言回复。")
+
+    kb_ids = agent_cfg.get("kb_ids") or []
+    if kb_ids:
+        if agent_cfg.get("kb_must_cite"):
+            parts.append(
+                "\n【知识库引用规则】\n"
+                "- 你只能回答知识库中有依据的内容。\n"
+                "- 若检索结果无相关信息，请直接告知用户：「根据现有知识库，我暂时没有找到相关信息。」\n"
+                "- 回答末尾注明引用来源（文档名 + 块序号）。"
+            )
+        else:
+            parts.append(
+                "\n【知识库使用规则】\n"
+                "- 回答涉及业务知识时，优先调用 search_knowledge_base 工具。\n"
+                "- 如果知识库无结果，可结合通用知识回答，但请注明信息可能不完整。"
+            )
+
+    if agent_cfg.get("web_search_enabled"):
+        quota = agent_cfg.get("web_search_quota", 20)
+        parts.append(
+            f"\n【联网搜索规则】\n"
+            f"- 仅当知识库无法回答实时信息时，调用 web_search 工具。\n"
+            f"- 每日搜索配额：{quota} 次，请合理使用。"
+        )
+
+    return "\n".join(parts)

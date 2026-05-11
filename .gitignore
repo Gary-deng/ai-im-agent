@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+node_modules/
+frontend/dist/
+data/
+*.db
+.env
+*.log
+backend_out.log
+backend_err.log
+frontend/dev.log
+gen_qa_doc.py
