@@ -220,6 +220,37 @@ ai-im-agent/
 
 ---
 
+## 安全与隐私（Fork / 部署前必读）
+
+本仓库**不包含任何真实密钥**：`backend/.env.example` 中的值均为占位符；运行所需的真实凭据请放入本地 `backend/.env`，该文件已被 `.gitignore` 忽略，不会进入 git 历史。
+
+**第一次克隆/fork 后，请按下列清单逐项确认**：
+
+| # | 项目 | 操作 |
+|---|---|---|
+| 1 | OpenAI 密钥 | 在 `backend/.env` 设置 `OPENAI_API_KEY`；**绝不要**写回 `.env.example` |
+| 2 | JWT 密钥 | 生成强随机值并写入 `JWT_SECRET`，建议 `python -c "import secrets;print(secrets.token_hex(32))"` |
+| 3 | CORS 白名单 | 生产部署时把 `ALLOWED_ORIGINS` 收窄到你自己的域名，删除 `localhost` 条目 |
+| 4 | 默认演示账号 | 仅用于 demo；上线前请删除 `tools/seed_demo.py` 创建的测试用户 |
+| 5 | 上传目录 | `data/uploads/` 中的文件可能含用户敏感内容，不要在公网开放该目录的索引/列表 |
+| 6 | SQLite 数据库 | `data/app.db` 已被 `.gitignore`，但若你做了备份请单独保护，里面有密码哈希 |
+
+**已防呆的事项**：
+
+- `.env`、`*.db`、`*.log`、`data/`、`.venv/`、`node_modules/`、`.coverage`、`.pytest_cache/` 等已在 `.gitignore` 中
+- 密码使用 `bcrypt` 哈希存储，不存明文
+- 所有写入操作走 JWT 鉴权 + 资源 owner 校验
+- 高风险工具（发圈、发广场）走 `pending_actions` 人工审批，不会被 Agent 直接执行
+
+**提交前自检命令**：
+
+```bash
+# 确认没有真实密钥被 git 跟踪
+git ls-files | xargs grep -lE "sk-[A-Za-z0-9]{40,}|AKIA[0-9A-Z]{16}|-----BEGIN.*PRIVATE KEY"
+```
+
+---
+
 ## 配置说明
 
 所有配置通过 `backend/.env` 设置，完整选项参见 `backend/.env.example`：
