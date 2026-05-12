@@ -1,6 +1,7 @@
 """Agent Loop: dynamic tool assembly and multi-step tool execution."""
 
 import json
+import re
 import time
 import uuid
 import asyncio
@@ -12,6 +13,7 @@ from ..memory.conversation_store import ConversationStore
 from ..memory.agent_store import AgentStore
 from ..memory.db import DB_PATH
 from ..memory.pending_store import PendingStore
+from ..memory.user_profile_store import UserProfileStore
 from ..tools.escalation_tools import escalate_to_human
 from ..tools.im_tools import send_reply
 from ..tools.knowledge_tools import search_knowledge_base as _search_kb_legacy
@@ -22,6 +24,7 @@ from ..kb.retriever import search as kb_search
 from .tool_assembler import assemble_tools, build_system_prompt
 from .tool_registry import get_tool
 from .builder_agent import get_builder_agent_config
+from .memory_compactor import build_context_with_summary
 
 client = get_client()
 
@@ -177,9 +180,23 @@ async def run_agent_with_config(
     temperature = float(agent_cfg.get("temperature") or 0.2)
     max_tokens = int(agent_cfg.get("max_tokens") or 700)
 
-    history = await ConversationStore.get_recent(session_id, limit=8, conversation_id=conversation_id)
-    context = "\n".join(f"{m['role']}: {m['content']}" for m in history)
+    # ── (4 号) 默认把用户画像注入 system prompt，无需 Agent 主动调用工具 ──
+    if not agent_cfg.get("is_builder_agent") and user_id:
+        try:
+            profile = await UserProfileStore.get(user_id)
+            system_prompt = system_prompt + build_user_profile_block(profile)
+        except Exception:  # noqa: BLE001 - 画像注入是增益，失败不阻塞主流程
+            pass
+
+    # ── (3 号) 使用滚动摘要，避免长对话直接被 limit=8 截断 ──
+    context = await build_context_with_summary(
+        session_id=session_id,
+        conversation_id=conversation_id,
+        recent_limit=8,
+        summary_after=20,
+    )
     tools_called: list[str] = []
+    kb_hits: list[dict] = []  # 6 号：收集 search_knowledge_base 命中，便于事后引用校验
     reply = ""
 
     if has_real_llm():
@@ -225,6 +242,14 @@ async def run_agent_with_config(
                 await ws_send({"type": "tool_call_start", "tool": name, "session_id": session_id})
                 output = await _run_tool(name, args, agent_id, invocation_id, kb_ids, user_id=user_id)
                 await ws_send({"type": "tool_call_done", "tool": name, "session_id": session_id})
+                # 6 号：记录知识库命中，用于事后引用校验
+                if name == "search_knowledge_base":
+                    try:
+                        hits = json.loads(output)
+                        if isinstance(hits, list):
+                            kb_hits.extend(hits)
+                    except Exception:  # noqa: BLE001
+                        pass
                 messages.append({"role": "tool", "tool_call_id": tc.id, "content": output})
 
         if direct_reply is not None:
@@ -252,6 +277,17 @@ async def run_agent_with_config(
             f"历史摘要：{context[:160] if context else '无'}"
         )
         await ws_send({"type": "agent_reply_chunk", "text": reply, "session_id": session_id})
+
+    # ── (6 号) kb_must_cite=True 时，对回复做事后引用校验，无引用则追加温和提醒 ──
+    if (
+        agent_cfg.get("kb_must_cite")
+        and kb_hits
+        and reply
+        and not _reply_contains_citation(reply)
+    ):
+        warning = "\n\n（提示：本次回答未明确引用知识库来源，建议人工复核或追问要求引用具体段落。）"
+        reply = reply + warning
+        await ws_send({"type": "agent_reply_chunk", "text": warning, "session_id": session_id})
 
     await ws_send({"type": "agent_reply_done", "session_id": session_id, "text": reply})
     total_latency = (time.perf_counter() - start) * 1000
@@ -331,6 +367,52 @@ async def run_agent(
     )
     await send_reply(result["reply"], session_id=session_id, conversation_id=conversation_id)
     return result["turn_id"]
+
+
+# ── 4 号：用户画像注入 system prompt 的纯函数（便于测试 + 复用） ─────────
+def build_user_profile_block(profile: dict | None) -> str:
+    """根据 user_profile 生成一段拼到 system_prompt 末尾的画像描述。
+
+    profile 缺失或为空 dict 时返回空串，调用方无需自己判空。
+    """
+    if not profile:
+        return ""
+    lang = profile.get("language_preference") or "zh"
+    style = profile.get("communication_style") or "casual"
+    keywords = profile.get("keywords") or []
+    kw_part = ("，常用关键词：" + ", ".join(keywords[:5])) if keywords else ""
+    return (
+        "\n\n【用户画像（自动注入）】\n"
+        f"- 语言偏好：{lang}\n"
+        f"- 沟通风格：{style}{kw_part}\n"
+        "请据此调整回复语气与语言。"
+    )
+
+
+# ── 6 号：判断 Agent 回复是否带有"引用知识库"的痕迹 ──────────────────────
+_CITATION_MARKERS = (
+    "根据知识库",
+    "知识库中",
+    "文档显示",
+    "文档中",
+    "来源：",
+    "来源:",
+    "依据：",
+    "依据:",
+    "引用：",
+    "引用:",
+    "参考资料",
+    "[doc:",
+    "[chunk_",
+    "（出处",
+    "(出处",
+)
+
+
+def _reply_contains_citation(reply: str) -> bool:
+    if not reply:
+        return False
+    return any(marker in reply for marker in _CITATION_MARKERS)
 
 
 async def run_builder_agent(
