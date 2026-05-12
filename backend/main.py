@@ -34,15 +34,28 @@ register_exception_handlers(app)
 
 # CORS 配置：使用环境变量白名单，避免 allow_origins=["*"] 的安全隐患
 # 生产环境通过 ALLOWED_ORIGINS 环境变量覆盖
-allowed_origins = os.getenv(
-    "ALLOWED_ORIGINS",
-    "http://localhost:5173,http://localhost:5174,http://localhost:3000,"
-    "http://127.0.0.1:5173,http://127.0.0.1:5174,http://127.0.0.1:3000",
-).split(",")
+# 开发期：默认覆盖 Vite 端口滑动范围 5173-5179；生产请通过 ALLOWED_ORIGINS 环境变量收紧
+_DEV_FRONTEND_PORTS = range(5173, 5180)
+_default_origins: list[str] = []
+for port in _DEV_FRONTEND_PORTS:
+    _default_origins.append(f"http://localhost:{port}")
+    _default_origins.append(f"http://127.0.0.1:{port}")
+_default_origins.append("http://localhost:3000")
+_default_origins.append("http://127.0.0.1:3000")
+
+allowed_origins = os.getenv("ALLOWED_ORIGINS", ",".join(_default_origins)).split(",")
+
+# 兜底：始终允许任何 localhost/127.0.0.1 来源（仅 dev 友好；env 覆盖时自动失效）
+_origin_regex = (
+    r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
+    if "ALLOWED_ORIGINS" not in os.environ
+    else None
+)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
+    allow_origin_regex=_origin_regex,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
     allow_headers=["Content-Type", "Authorization"],

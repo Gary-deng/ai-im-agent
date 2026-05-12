@@ -23,7 +23,13 @@ a { text-decoration: none; color: inherit; }
 .login-form input:focus { border-color: #667eea; }
 .login-form button[type=submit] { background: linear-gradient(135deg, #667eea, #764ba2); color: #fff; padding: 13px; border-radius: 10px; font-size: 15px; font-weight: 600; margin-top: 4px; transition: opacity .15s; }
 .login-form button[type=submit]:hover { opacity: .9; }
-.login-error { color: #ef4444; font-size: 13px; text-align: center; }
+.login-error { color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 8px 12px; font-size: 13px; text-align: center; }
+.login-form button[type=submit]:disabled { opacity: .6; cursor: not-allowed; }
+.login-hint { text-align: center; font-size: 13px; color: #64748b; margin-top: 18px; }
+.login-switch { color: #667eea; font-weight: 600; cursor: pointer; margin-left: 4px; }
+.login-switch:hover { text-decoration: underline; }
+.login-tip { margin-top: 14px; padding: 10px 12px; background: #f8fafc; border: 1px dashed #e2e8f0; border-radius: 8px; font-size: 12px; color: #64748b; text-align: center; line-height: 1.6; }
+.login-tip code { background: #eef2ff; color: #4338ca; padding: 1px 6px; border-radius: 4px; font-size: 11px; }
 
 /* ── 总体布局 ───────────────────────────────────────────── */
 .app-layout { display: flex; height: 100vh; overflow: hidden; }
