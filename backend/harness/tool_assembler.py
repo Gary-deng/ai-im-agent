@@ -2,6 +2,27 @@
 
 from .tool_registry import _REGISTRY, ToolSpec
 from .builder_agent import BUILDER_TOOL_NAMES
+from .skill_loader import render_skill_section
+
+
+# v5.2 之前曾经使用与 tool name 不一致的 permission_key（例如 read_user_profile），
+# 已统一为 tool name。这里保留映射用于兼容历史 agents.tools_config 数据。
+_LEGACY_PERMISSION_ALIASES = {
+    "read_user_profile": "get_user_profile",
+    "read_knowledge_base": "search_knowledge_base",
+    "summarize": "summarize_conversation",
+    "translate": "translate_text",
+}
+
+
+def _resolve_permission(tools_config: dict, permission_key: str) -> bool:
+    """优先按当前 permission_key 命中；否则尝试旧字段名，向后兼容。"""
+    if tools_config.get(permission_key):
+        return True
+    for old_key, new_key in _LEGACY_PERMISSION_ALIASES.items():
+        if new_key == permission_key and tools_config.get(old_key):
+            return True
+    return False
 
 
 def assemble_tools(agent_cfg: dict) -> list[dict]:
@@ -17,8 +38,7 @@ def assemble_tools(agent_cfg: dict) -> list[dict]:
     for tool_name, spec in _REGISTRY.items():
         if is_builder_agent and spec.name not in BUILDER_TOOL_NAMES:
             continue
-        perm = tools_config.get(spec.permission_key)
-        if not perm:
+        if not _resolve_permission(tools_config, spec.permission_key):
             continue
         assembled.append({
             "type": "function",
@@ -97,5 +117,10 @@ def build_system_prompt(agent_cfg: dict) -> str:
             f"- 仅当知识库无法回答实时信息时，调用 web_search 工具。\n"
             f"- 每日搜索配额：{quota} 次，请合理使用。"
         )
+
+    # 按当前 Agent 的工具签名/builder 标记，按需注入 SKILL.md 行为准则
+    skill_section = render_skill_section(agent_cfg)
+    if skill_section:
+        parts.append("\n" + skill_section)
 
     return "\n".join(parts)

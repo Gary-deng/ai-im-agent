@@ -37,6 +37,8 @@ def _register_builtin_tools() -> None:
     from ..tools.translation_tools import translate_text
     from ..tools.escalation_tools import escalate_to_human
 
+    # 普通工具：permission_key 与 tool name 保持一致，让模板里 default_tools_config
+    # 直接按 tool name 勾选即可命中（builder 工具仍用 builder_ 前缀做权限命名空间）。
     register_tool(ToolSpec(
         name="get_user_profile",
         description="获取用户的语言偏好和沟通风格，以便个性化回复。",
@@ -46,7 +48,7 @@ def _register_builtin_tools() -> None:
             "required": ["user_id"],
         },
         handler=get_user_profile,
-        permission_key="read_user_profile",
+        permission_key="get_user_profile",
     ))
 
     register_tool(ToolSpec(
@@ -58,7 +60,7 @@ def _register_builtin_tools() -> None:
             "required": ["query"],
         },
         handler=search_knowledge_base,
-        permission_key="read_knowledge_base",
+        permission_key="search_knowledge_base",
     ))
 
     register_tool(ToolSpec(
@@ -70,7 +72,7 @@ def _register_builtin_tools() -> None:
             "required": ["session_id"],
         },
         handler=summarize_conversation,
-        permission_key="summarize",
+        permission_key="summarize_conversation",
     ))
 
     register_tool(ToolSpec(
@@ -85,7 +87,7 @@ def _register_builtin_tools() -> None:
             "required": ["text", "target_lang"],
         },
         handler=translate_text,
-        permission_key="translate",
+        permission_key="translate_text",
     ))
 
     from ..tools.web_search_tool import web_search
