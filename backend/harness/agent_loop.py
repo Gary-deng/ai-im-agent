@@ -1,8 +1,9 @@
-"""Agent Loop：支持动态 agent_id 配置 + 动态工具组装。"""
+"""Agent Loop: dynamic tool assembly and multi-step tool execution."""
 
 import json
 import time
 import uuid
+import asyncio
 
 import aiosqlite
 from ..config import settings
@@ -20,6 +21,7 @@ from ..tools.translation_tools import translate_text
 from ..kb.retriever import search as kb_search
 from .tool_assembler import assemble_tools, build_system_prompt
 from .tool_registry import get_tool
+from .builder_agent import get_builder_agent_config
 
 client = get_client()
 
@@ -146,11 +148,127 @@ async def _run_tool(
     # 通过通用 ToolRegistry 执行扩展工具
     spec = get_tool(name)
     if spec:
-        result = await spec.handler(**args)
+        result = await asyncio.wait_for(
+            spec.handler(**args),
+            timeout=settings.TOOL_TIMEOUT_SECONDS,
+        )
         if isinstance(result, (dict, list)):
             return json.dumps(result, ensure_ascii=False)
         return str(result)
     return f"未知工具: {name}"
+
+
+async def run_agent_with_config(
+    session_id: str,
+    user_id: str,
+    message: str,
+    ws_send,
+    eval_logger,
+    agent_cfg: dict,
+    conversation_id: str | None = None,
+) -> dict:
+    start = time.perf_counter()
+    invocation_id = str(uuid.uuid4())
+    agent_id = agent_cfg.get("id")
+    tool_schemas = assemble_tools(agent_cfg)
+    system_prompt = build_system_prompt(agent_cfg)
+    kb_ids: list[str] = agent_cfg.get("kb_ids") or []
+    model = agent_cfg.get("model_id") or settings.OPENAI_MODEL
+    temperature = float(agent_cfg.get("temperature") or 0.2)
+    max_tokens = int(agent_cfg.get("max_tokens") or 700)
+
+    history = await ConversationStore.get_recent(session_id, limit=8, conversation_id=conversation_id)
+    context = "\n".join(f"{m['role']}: {m['content']}" for m in history)
+    tools_called: list[str] = []
+    reply = ""
+
+    if has_real_llm():
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": f"历史上下文:\n{context or '无'}\n\n当前消息:\n{message}"},
+        ]
+
+        direct_reply: str | None = None
+        for _ in range(4):
+            resp = await client.chat.completions.create(
+                model=model,
+                messages=messages,
+                tools=tool_schemas if tool_schemas else None,
+                tool_choice="auto" if tool_schemas else None,
+                temperature=temperature,
+                max_tokens=500,
+            )
+            choice = resp.choices[0].message
+            asst_msg: dict = {"role": "assistant", "content": choice.content or ""}
+            if choice.tool_calls:
+                asst_msg["tool_calls"] = [
+                    {
+                        "id": tc.id,
+                        "type": "function",
+                        "function": {
+                            "name": tc.function.name,
+                            "arguments": tc.function.arguments or "{}",
+                        },
+                    }
+                    for tc in choice.tool_calls
+                ]
+            messages.append(asst_msg)
+
+            if not choice.tool_calls:
+                direct_reply = (choice.content or "").strip()
+                break
+
+            for tc in choice.tool_calls:
+                name = tc.function.name
+                args = json.loads(tc.function.arguments or "{}")
+                tools_called.append(name)
+                await ws_send({"type": "tool_call_start", "tool": name, "session_id": session_id})
+                output = await _run_tool(name, args, agent_id, invocation_id, kb_ids, user_id=user_id)
+                await ws_send({"type": "tool_call_done", "tool": name, "session_id": session_id})
+                messages.append({"role": "tool", "tool_call_id": tc.id, "content": output})
+
+        if direct_reply is not None:
+            reply = direct_reply or "我暂时无法生成有效回复。"
+            await ws_send({"type": "agent_reply_chunk", "text": reply, "session_id": session_id})
+        else:
+            stream = await client.chat.completions.create(
+                model=model,
+                stream=True,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                messages=messages + [{"role": "user", "content": "请基于已有信息，给出最终简洁回复。"}],
+            )
+            chunks: list[str] = []
+            async for part in stream:
+                delta = part.choices[0].delta.content if part.choices else None
+                if delta:
+                    chunks.append(delta)
+                    await ws_send({"type": "agent_reply_chunk", "text": delta, "session_id": session_id})
+            reply = "".join(chunks).strip() or "我暂时无法生成有效回复。"
+    else:
+        reply = (
+            f"（{agent_cfg.get('name', 'Agent Builder')} · Mock）我已根据你的输入整理出初步建议。\n"
+            f"当前消息：{message}\n"
+            f"历史摘要：{context[:160] if context else '无'}"
+        )
+        await ws_send({"type": "agent_reply_chunk", "text": reply, "session_id": session_id})
+
+    await ws_send({"type": "agent_reply_done", "session_id": session_id, "text": reply})
+    total_latency = (time.perf_counter() - start) * 1000
+
+    turn_id = await eval_logger.log_turn(
+        session_id=session_id,
+        user_message=message,
+        route="agent_loop",
+        intent=None,
+        classifier_confidence=None,
+        tools_called=tools_called,
+        total_latency_ms=total_latency,
+        route_latency_ms=0,
+        agent_id=agent_id,
+        conversation_id=conversation_id,
+    )
+    return {"reply": reply, "turn_id": turn_id, "tools_called": tools_called}
 
 
 async def run_agent(
@@ -162,10 +280,6 @@ async def run_agent(
     agent_id: str | None = None,
     conversation_id: str | None = None,
 ) -> str:
-    start = time.perf_counter()
-    invocation_id = str(uuid.uuid4())
-
-    # 加载 Agent 配置
     agent_cfg: dict | None = None
     if agent_id:
         agent_cfg = await AgentStore.get(agent_id)
@@ -188,126 +302,49 @@ async def run_agent(
                 await ws_send({"type": "agent_reply_done", "session_id": session_id, "text": quota_msg})
                 return invocation_id
 
-    # 动态工具集
-    tool_schemas = assemble_tools(agent_cfg) if agent_cfg else _DEFAULT_TOOL_SCHEMAS
-    system_prompt = build_system_prompt(agent_cfg) if agent_cfg else (
-        "你是 IM 场景深度推理助手。可按需调用工具解决问题。完成分析后给出简洁可执行答复。"
-    )
-    kb_ids: list[str] = (agent_cfg.get("kb_ids") or []) if agent_cfg else []
-    model = (agent_cfg.get("model_id") or settings.OPENAI_MODEL) if agent_cfg else settings.OPENAI_MODEL
-    temperature = float((agent_cfg.get("temperature") or 0.2)) if agent_cfg else 0.2
-    max_tokens = int((agent_cfg.get("max_tokens") or 700)) if agent_cfg else 700
+    if not agent_cfg:
+        agent_cfg = {
+            "id": "default-agent",
+            "name": "默认 Agent",
+            "system_prompt": "你是 IM 场景深度推理助手。可按需调用工具解决问题。完成分析后给出简洁可执行答复。",
+            "model_id": settings.OPENAI_MODEL,
+            "temperature": 0.2,
+            "max_tokens": 700,
+            "tools_config": {
+                "read_user_profile": True,
+                "read_knowledge_base": True,
+                "summarize": True,
+                "translate": True,
+                "escalate_to_human": True,
+            },
+            "kb_ids": [],
+        }
 
-    # 拉取历史上下文
-    history = await ConversationStore.get_recent(
-        session_id, limit=8, conversation_id=conversation_id
-    )
-    context = "\n".join(f"{m['role']}: {m['content']}" for m in history)
-
-    tools_called: list[str] = []
-    reply = ""
-
-    if has_real_llm():
-        messages = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": f"历史上下文:\n{context or '无'}\n\n当前消息:\n{message}"},
-        ]
-
-        direct_reply: str | None = None  # 无工具调用时 LLM 的直接回答
-
-        # Tool-use 循环（最多 4 轮）
-        for _ in range(4):
-            resp = await client.chat.completions.create(
-                model=model,
-                messages=messages,
-                tools=tool_schemas if tool_schemas else None,
-                tool_choice="auto" if tool_schemas else None,
-                temperature=temperature,
-                max_tokens=500,
-            )
-            choice = resp.choices[0].message
-            # 手动构建 assistant message，避免 model_dump 带入 refusal 等未知字段
-            asst_msg: dict = {"role": "assistant", "content": choice.content or ""}
-            if choice.tool_calls:
-                asst_msg["tool_calls"] = [
-                    {
-                        "id": tc.id,
-                        "type": "function",
-                        "function": {
-                            "name": tc.function.name,
-                            "arguments": tc.function.arguments or "{}",
-                        },
-                    }
-                    for tc in choice.tool_calls
-                ]
-            messages.append(asst_msg)
-
-            if not choice.tool_calls:
-                # LLM 直接给出回答（无工具调用），保存并结束循环
-                direct_reply = (choice.content or "").strip()
-                break
-
-            for tc in choice.tool_calls:
-                name = tc.function.name
-                args = json.loads(tc.function.arguments or "{}")
-                # 自动注入 user_id（如果工具需要但 LLM 未填）
-                if "user_id" in (tool_schema.get("function", {}).get("parameters", {}).get("properties", {})
-                                  for tool_schema in tool_schemas
-                                  if tool_schema.get("function", {}).get("name") == name):
-                    pass  # 判断略过，直接在 _run_tool 里注入
-                tools_called.append(name)
-                await ws_send({"type": "tool_call_start", "tool": name, "session_id": session_id})
-                output = await _run_tool(name, args, agent_id, invocation_id, kb_ids, user_id=user_id)
-                await ws_send({"type": "tool_call_done", "tool": name, "session_id": session_id})
-                messages.append({"role": "tool", "tool_call_id": tc.id, "content": output})
-
-        if direct_reply is not None:
-            # 直接回答：作为一整块流式输出（保持前端渲染一致性）
-            reply = direct_reply or "我暂时无法生成有效回复。"
-            await ws_send({"type": "agent_reply_chunk", "text": reply, "session_id": session_id})
-        else:
-            # 工具执行完毕后，再做最终流式回复
-            stream = await client.chat.completions.create(
-                model=model,
-                stream=True,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                messages=messages + [{"role": "user", "content": "请根据以上工具结果，给出最终简洁回复。"}],
-            )
-            chunks: list[str] = []
-            async for part in stream:
-                delta = part.choices[0].delta.content if part.choices else None
-                if delta:
-                    chunks.append(delta)
-                    await ws_send({"type": "agent_reply_chunk", "text": delta, "session_id": session_id})
-            reply = "".join(chunks).strip() or "我暂时无法生成有效回复。"
-    else:
-        # 本地 Mock 回复
-        agent_name = (agent_cfg.get("name") or "助手") if agent_cfg else "助手"
-        reply = (
-            f"（{agent_name} · 深度推理模式）我已结合上下文分析你的请求。\n"
-            f"当前消息：{message}\n"
-            f"历史摘要：{context[:160] if context else '无'}"
-        )
-        await ws_send({"type": "agent_reply_chunk", "text": reply, "session_id": session_id})
-        tools_called = []
-
-    await ws_send({"type": "agent_reply_done", "session_id": session_id, "text": reply})
-    await send_reply(reply, session_id=session_id, conversation_id=conversation_id)
-
-    total_latency = (time.perf_counter() - start) * 1000
-
-    # 写入调用日志
-    turn_id = await eval_logger.log_turn(
+    result = await run_agent_with_config(
         session_id=session_id,
-        user_message=message,
-        route="agent_loop",
-        intent=None,
-        classifier_confidence=None,
-        tools_called=tools_called + ["send_reply"],
-        total_latency_ms=total_latency,
-        route_latency_ms=0,
-        agent_id=agent_id,
+        user_id=user_id,
+        message=message,
+        ws_send=ws_send,
+        eval_logger=eval_logger,
+        agent_cfg=agent_cfg,
         conversation_id=conversation_id,
     )
-    return turn_id
+    await send_reply(result["reply"], session_id=session_id, conversation_id=conversation_id)
+    return result["turn_id"]
+
+
+async def run_builder_agent(
+    session_id: str,
+    user_id: str,
+    message: str,
+    ws_send,
+    eval_logger,
+) -> dict:
+    return await run_agent_with_config(
+        session_id=session_id,
+        user_id=user_id,
+        message=message,
+        ws_send=ws_send,
+        eval_logger=eval_logger,
+        agent_cfg=get_builder_agent_config(),
+    )

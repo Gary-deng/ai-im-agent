@@ -321,6 +321,12 @@ CREATE_SQL = [
 async def init_db() -> None:
     os.makedirs(os.path.dirname(DB_PATH) or "data", exist_ok=True)
     async with aiosqlite.connect(DB_PATH) as db:
+        # 配置SQLite性能参数
+        await db.execute("PRAGMA encoding='UTF-8'")  # 确保UTF-8编码
+        await db.execute("PRAGMA journal_mode=WAL")   # Write-Ahead Logging，提高并发性能
+        await db.execute("PRAGMA synchronous=NORMAL")  # 加快写入速度
+        await db.execute("PRAGMA cache_size=-64000")   # 64MB缓存
+
         for stmt in CREATE_SQL:
             await db.execute(stmt)
         await db.commit()

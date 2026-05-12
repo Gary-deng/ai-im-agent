@@ -1,6 +1,7 @@
 """根据 Agent 配置，动态组装该 Agent 的工具集（OpenAI function call 格式）。"""
 
 from .tool_registry import _REGISTRY, ToolSpec
+from .builder_agent import BUILDER_TOOL_NAMES
 
 
 def assemble_tools(agent_cfg: dict) -> list[dict]:
@@ -11,8 +12,11 @@ def assemble_tools(agent_cfg: dict) -> list[dict]:
     """
     tools_config: dict = agent_cfg.get("tools_config") or {}
     assembled: list[dict] = []
+    is_builder_agent = bool(agent_cfg.get("is_builder_agent"))
 
     for tool_name, spec in _REGISTRY.items():
+        if is_builder_agent and spec.name not in BUILDER_TOOL_NAMES:
+            continue
         perm = tools_config.get(spec.permission_key)
         if not perm:
             continue
@@ -27,7 +31,7 @@ def assemble_tools(agent_cfg: dict) -> list[dict]:
 
     # 如果 Agent 绑定了知识库，动态注入 search_knowledge_base（即使未在 tools_config 中勾选）
     kb_ids: list = agent_cfg.get("kb_ids") or []
-    if kb_ids and "search_knowledge_base" not in [t["function"]["name"] for t in assembled]:
+    if (not is_builder_agent) and kb_ids and "search_knowledge_base" not in [t["function"]["name"] for t in assembled]:
         top_k = agent_cfg.get("kb_top_k", 3)
         assembled.append({
             "type": "function",
@@ -50,6 +54,18 @@ def assemble_tools(agent_cfg: dict) -> list[dict]:
 
 def build_system_prompt(agent_cfg: dict) -> str:
     """将 Agent 配置中的各项规则拼接进 system prompt。"""
+    if agent_cfg.get("is_builder_agent"):
+        return (
+            "你是 Agent Builder，负责帮助用户把模糊需求整理成可创建的 Agent 草案。\n"
+            "你的工作规则：\n"
+            "1. 先澄清任务目标、服务对象、语气风格、知识库需求和权限边界。\n"
+            "2. 优先复用系统内置模板，再做增量定制。\n"
+            "3. 工具权限遵循最小权限原则，高风险外发能力默认保守。\n"
+            "4. 你的产物必须是结构化 Agent 草案，而不是只写一段 prompt。\n"
+            "5. 不要直接替用户创建正式 Agent，只能生成草案并提示用户确认。\n"
+            "6. 信息不足时继续追问，不要过早宣称已完成。"
+        )
+
     parts: list[str] = []
 
     base_prompt = (agent_cfg.get("system_prompt") or "").strip()

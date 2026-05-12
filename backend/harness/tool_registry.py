@@ -1,6 +1,6 @@
 """全局工具注册表：启动时注册所有可用工具，运行时按 Agent 权限动态筛选。"""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Callable, Awaitable
 
 
@@ -206,6 +206,87 @@ def _register_builtin_tools() -> None:
         handler=post_to_plaza,
         permission_key="post_to_plaza",
         require_approval=True,
+    ))
+
+    from ..harness.builder_agent import (
+        list_agent_templates as _list_agent_templates,
+        list_available_tools as _list_available_tools,
+    )
+    from ..memory.kb_store import KbStore
+
+    async def _list_user_kbs_handler(user_id: str) -> list:
+        return await KbStore.list_kbs(user_id)
+
+    async def _draft_agent_profile_handler(
+        current_draft: dict,
+        latest_user_message: str,
+        template_key: str | None = None,
+        selected_kb_ids: list[str] | None = None,
+    ) -> dict:
+        from ..harness.builder_agent import draft_agent_profile
+
+        return draft_agent_profile(
+            current_draft=current_draft,
+            latest_user_message=latest_user_message,
+            template_key=template_key,
+            selected_kb_ids=selected_kb_ids,
+        )
+
+    register_tool(ToolSpec(
+        name="list_agent_templates",
+        description="列出系统内置的 Agent 模板，用于选择一个接近的起点。",
+        parameters={
+            "type": "object",
+            "properties": {},
+            "required": [],
+        },
+        handler=_list_agent_templates,
+        permission_key="builder_list_agent_templates",
+    ))
+
+    register_tool(ToolSpec(
+        name="list_available_tools",
+        description="列出当前系统支持的可配置工具及其风险等级和适用场景。",
+        parameters={
+            "type": "object",
+            "properties": {},
+            "required": [],
+        },
+        handler=_list_available_tools,
+        permission_key="builder_list_available_tools",
+    ))
+
+    register_tool(ToolSpec(
+        name="list_user_kbs",
+        description="列出当前用户可绑定的知识库。",
+        parameters={
+            "type": "object",
+            "properties": {"user_id": {"type": "string", "description": "当前用户 ID"}},
+            "required": ["user_id"],
+        },
+        handler=_list_user_kbs_handler,
+        permission_key="builder_list_user_kbs",
+    ))
+
+    register_tool(ToolSpec(
+        name="draft_agent_profile",
+        description="根据用户需求和模板偏好生成结构化 Agent 草案。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "current_draft": {"type": "object", "description": "当前草案对象"},
+                "latest_user_message": {"type": "string", "description": "用户最新输入"},
+                "template_key": {"type": "string", "description": "模板 key"},
+                "selected_kb_ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "用户选择的知识库 ID 列表",
+                },
+            },
+            "required": ["current_draft", "latest_user_message"],
+        },
+        handler=_draft_agent_profile_handler,
+        permission_key="builder_draft_agent_profile",
     ))
 
 

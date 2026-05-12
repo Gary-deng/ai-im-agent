@@ -1,7 +1,8 @@
-from fastapi import FastAPI
+﻿from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 import os
+import logging
 
 from .api.auth_router import router as auth_router
 from .api.agent_router import router as agent_router
@@ -22,15 +23,29 @@ from .api.demo_router import router as demo_router
 from .memory.db import init_db
 from .tasks.scheduler import start_background_tasks
 from .config import settings
+from .exception_handlers import register_exception_handlers
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="AI-IM Agent v5.2", version="5.2.0")
 
+# 注册异常处理器
+register_exception_handlers(app)
+
+# CORS 配置：使用环境变量白名单，避免 allow_origins=["*"] 的安全隐患
+# 生产环境通过 ALLOWED_ORIGINS 环境变量覆盖
+allowed_origins = os.getenv(
+    "ALLOWED_ORIGINS",
+    "http://localhost:5173,http://localhost:5174,http://localhost:3000,"
+    "http://127.0.0.1:5173,http://127.0.0.1:5174,http://127.0.0.1:3000",
+).split(",")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=allowed_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
+    allow_headers=["Content-Type", "Authorization"],
 )
 
 # 路由注册
@@ -52,7 +67,6 @@ app.include_router(profile_router)
 app.include_router(demo_router)
 
 # 静态文件服务（上传的音频等）
-from fastapi.staticfiles import StaticFiles
 if os.path.exists(settings.UPLOAD_DIR):
     app.mount("/uploads", StaticFiles(directory=settings.UPLOAD_DIR), name="uploads")
 
