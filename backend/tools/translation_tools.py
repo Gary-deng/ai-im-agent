@@ -26,9 +26,10 @@ async def translate_text(text: str, target_lang: str) -> str:
     target_name = lang_names.get(target_lang, target_lang)
 
     if has_real_llm():
+        from ..config import settings
         client = get_client()
         resp = await client.chat.completions.create(
-            model="gpt-4o-mini",
+            model=settings.OPENAI_MODEL,
             messages=[
                 {
                     "role": "system",

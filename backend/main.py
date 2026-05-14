@@ -20,6 +20,7 @@ from .api.plaza_router import router as plaza_router
 from .api.voice_router import router as voice_router
 from .api.user_profile_router import router as profile_router
 from .api.demo_router import router as demo_router
+from .api.summaries_router import router as summary_router
 from .memory.db import init_db
 from .tasks.scheduler import start_background_tasks
 from .config import settings
@@ -27,7 +28,7 @@ from .exception_handlers import register_exception_handlers
 
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="AI-IM Agent v5.2", version="5.2.0")
+app = FastAPI(title="AI-IM Agent v5.3", version="5.3.0")
 
 # 注册异常处理器
 register_exception_handlers(app)
@@ -78,6 +79,7 @@ app.include_router(plaza_router)
 app.include_router(voice_router)
 app.include_router(profile_router)
 app.include_router(demo_router)
+app.include_router(summary_router)
 
 # 静态文件服务（上传的音频等）
 if os.path.exists(settings.UPLOAD_DIR):
@@ -96,7 +98,7 @@ async def health():
     from .llm_client import has_real_llm
     return {
         "ok": True,
-        "version": "5.2.0",
+        "version": "5.3.0",
         "llm_mode": "real" if has_real_llm() else "mock",
         "llm_model": settings.OPENAI_MODEL if has_real_llm() else "Mock（未配置 API Key）",
         "base_url": settings.OPENAI_BASE_URL if has_real_llm() else "",

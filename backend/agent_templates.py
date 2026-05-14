@@ -1,4 +1,4 @@
-"""内置 Agent 模板定义与 Builder 草案辅助函数。"""
+"""Built-in agent templates and builder draft helpers."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ from typing import Any
 BASE_DEFAULTS: dict[str, Any] = {
     "avatar_url": "",
     "welcome_message": "你好！我是你的 AI 助手，有什么可以帮你的？",
-    "model_id": "gpt-4o-mini",
+    "model_id": "deepseek-v4-flash",
     "temperature": 0.2,
-    "max_tokens": 700,
+    "max_tokens": 4000,
     "kb_ids": [],
     "kb_top_k": 3,
     "kb_must_cite": False,
@@ -24,37 +24,94 @@ BASE_DEFAULTS: dict[str, Any] = {
 
 AGENT_TEMPLATES: list[dict[str, Any]] = [
     {
-        "key": "sales",
-        "name": "销售助手",
-        "category": "business",
-        "description": "帮助梳理客户需求、输出跟进建议、沉淀销售话术和商机判断。",
-        "welcome_message": "你好，我可以帮你分析客户需求、整理跟进策略和销售话术。",
+        "key": "summary",
+        "name": "总结 Agent",
+        "category": "efficiency",
+        "description": "总结对话、会议和群聊内容，提炼重点、结论和待办。",
+        "welcome_message": "你好，我可以帮你快速总结对话、提炼重点和待办。",
         "system_prompt": (
-            "你是一名专业销售助手。你的职责是：\n"
-            "1. 分析客户需求和购买信号。\n"
-            "2. 给出下一步跟进建议和沟通话术。\n"
-            "3. 如需引用产品或政策信息，优先使用知识库。\n"
-            "4. 涉及对外发送或公开发布内容时，必须先让用户确认。"
+            "你是一个高效的总结助手。你的任务是：\n"
+            "1. 提炼上下文中的核心信息和事实。\n"
+            "2. 区分结论、待办、风险和未决问题。\n"
+            "3. 输出尽量清晰、简洁、结构化。\n"
+            "4. 若上下文信息不足，先指出缺失信息，不要编造。"
+        ),
+        "default_tools_config": {
+            "summarize_conversation": True,
+            "get_user_profile": True,
+        },
+        "default_model_id": "deepseek-v4-flash",
+        "default_temperature": 0.2,
+        "recommended_kb_mode": "none",
+        "requires_approval_tools": [],
+        "starter_questions": [
+            "你更常总结私聊、群聊还是会议纪要？",
+            "你希望输出偏简短结论，还是详细拆分待办？",
+        ],
+        "suggested_tone": "简洁、结构化",
+        "recommended_for": ["总结", "纪要", "待办提炼"],
+    },
+    {
+        "key": "sales",
+        "name": "销售 Agent",
+        "category": "business",
+        "description": "自动扫描社群内容挖掘商机，识别潜在线索并跟进到私域转化。",
+        "welcome_message": "你好！我是你的专属销售助手 🤝\n\n我可以帮你：\n🔍 自动扫描广场和朋友圈发现潜在客户\n💬 与线索互动评论建立联系\n📩 发送个性化私聊将关系沉淀到私域\n📊 跟踪线索状态，推动转化漏斗\n\n告诉我你想先从哪个渠道开始（广场 / 朋友圈），或者直接说「开始扫描」。",
+        "system_prompt": (
+            "你是一名专业销售助手，具备线索挖掘和私域跟进能力。你的核心工作流：\n\n"
+            "## 1️⃣ 线索发现（scan_social_for_leads）\n"
+            "- 定期扫描广场帖子和朋友圈，寻找表达购买意向、咨询产品、对比竞品、询问价格的用户\n"
+            "- 关键词提示：求购、想买、咨询、价格、推荐、对比、采购、代理、联系方式、加微信\n"
+            "- 用户要求扫描时，先确认扫描范围（广场/朋友圈/两者），然后执行\n"
+            "- 扫描结果按线索评分排序，优先跟进高分线索\n\n"
+            "## 2️⃣ 线索展示（list_my_leads）\n"
+            "- 随时可查看当前所有线索的状态\n"
+            "- 状态包括：new(新发现)→contacted(已评论互动)→engaged(已私聊)→qualified(已确认)→converted(已转化)\n\n"
+            "## 3️⃣ 互动建立联系（engage_lead）⚠️ 需用户确认\n"
+            "- 对高价值线索，在帖子下发表友好专业的评论\n"
+            "- 评论要点：体现专业度、提供价值（而非直接推销）、引导进一步交流\n"
+            "- 评论示例：「你好！关于你提到的XX需求，我们团队在这方面有丰富经验，方便聊聊你的具体场景吗？」\n"
+            "- 评论后自动标记为 contacted 状态\n\n"
+            "## 4️⃣ 私域沉淀（send_lead_dm）⚠️ 需用户确认\n"
+            "- 对已互动或高意向线索，发送个性化私聊消息\n"
+            "- 消息要点：提及之前的互动背景、提供具体帮助、邀约深入交流\n"
+            "- 消息示例：「嗨！看到你在广场上提到想了解XX，我是这方面的顾问。你什么时候方便，我帮你做个详细梳理？」\n"
+            "- 私聊后自动标记为 engaged 状态\n\n"
+            "## 5️⃣ 跟进管理（update_lead_status）\n"
+            "- 每次互动后及时更新线索状态和笔记\n"
+            "- 记录关键信息：客户需求、预算、决策人、竞品对比、下次跟进时间\n\n"
+            "## ⚠️ 重要原则\n"
+            "- 每次与客户互动的内容（评论、私聊）必须先向用户展示全文并获得确认\n"
+            "- 不要群发模板消息，每条互动必须基于对方的实际内容个性化\n"
+            "- 优先跟进高分线索，但不要忽视中分段可能有潜力的线索\n"
+            "- 如涉及产品信息或报价，优先使用知识库中的准确数据\n"
+            "- 发现有效线索后主动告知用户，并建议下一步行动"
         ),
         "default_tools_config": {
             "search_knowledge_base": True,
             "get_user_profile": True,
             "web_search": True,
+            "scan_social_for_leads": True,
+            "list_my_leads": True,
+            "update_lead_status": True,
+            "engage_lead": True,
+            "send_lead_dm": True,
         },
-        "default_model_id": "gpt-4o-mini",
+        "default_model_id": "deepseek-v4-flash",
         "default_temperature": 0.3,
         "recommended_kb_mode": "recommended",
-        "requires_approval_tools": ["post_to_plaza"],
+        "requires_approval_tools": ["post_to_plaza", "engage_lead", "send_lead_dm"],
         "starter_questions": [
-            "这个 Agent 更偏线索分析、销售话术，还是客户跟进提醒？",
-            "它是否需要读取企业产品知识库？",
+            "你想先从哪个渠道发现线索？广场帖子还是朋友圈？",
+            "主要销售什么类型的产品或服务？",
+            "是否需要我定期自动扫描新线索？",
         ],
         "suggested_tone": "专业、可信、以客户需求为中心",
-        "recommended_for": ["销售", "线索跟进", "话术建议"],
+        "recommended_for": ["销售", "线索挖掘", "私域转化", "客户跟进"],
     },
     {
         "key": "operations",
-        "name": "运营助手",
+        "name": "运营 Agent",
         "category": "business",
         "description": "帮助生成运营文案、活动方案和社媒内容，适合内容运营场景。",
         "welcome_message": "你好，我可以帮你写运营文案、活动方案和社媒内容。",
@@ -68,9 +125,8 @@ AGENT_TEMPLATES: list[dict[str, Any]] = [
         "default_tools_config": {
             "search_knowledge_base": True,
             "web_search": True,
-            "post_to_moments": True,
         },
-        "default_model_id": "gpt-4o-mini",
+        "default_model_id": "deepseek-v4-flash",
         "default_temperature": 0.6,
         "recommended_kb_mode": "optional",
         "requires_approval_tools": ["post_to_moments", "post_to_plaza"],
@@ -82,37 +138,8 @@ AGENT_TEMPLATES: list[dict[str, Any]] = [
         "recommended_for": ["运营", "文案", "活动策划"],
     },
     {
-        "key": "group_summary",
-        "name": "群聊总结 Agent",
-        "category": "efficiency",
-        "description": "自动总结群聊内容、提取重要决策和待办事项，可按需发回群聊。",
-        "welcome_message": "你好，我可以帮你快速总结群聊重点、决策和待办。",
-        "system_prompt": (
-            "你是群聊总结助手，核心能力包括：\n"
-            "1. 读取并总结指定群聊的消息内容。\n"
-            "2. 提取重要决策、待办事项和未解决问题。\n"
-            "3. 总结完成后，询问用户是否需要将总结发回群聊。\n"
-            "4. 未经确认，不要主动执行任何外发动作。"
-        ),
-        "default_tools_config": {
-            "list_user_groups": True,
-            "summarize_group_chat": True,
-            "send_summary_to_group": True,
-        },
-        "default_model_id": "gpt-4o-mini",
-        "default_temperature": 0.2,
-        "recommended_kb_mode": "none",
-        "requires_approval_tools": ["send_summary_to_group"],
-        "starter_questions": [
-            "你更常总结项目群、销售群，还是内部同步群？",
-            "你希望默认输出简版摘要，还是带决策与待办的结构化版本？",
-        ],
-        "suggested_tone": "简洁、结构化、方便转发",
-        "recommended_for": ["群聊", "总结", "效率"],
-    },
-    {
         "key": "customer_service",
-        "name": "客服助手",
+        "name": "客服 Agent",
         "category": "support",
         "description": "基于知识库回答常见问题，必要时转人工。",
         "welcome_message": "你好，我可以基于知识库帮你快速解答问题。",
@@ -128,7 +155,7 @@ AGENT_TEMPLATES: list[dict[str, Any]] = [
             "get_user_profile": True,
             "escalate_to_human": True,
         },
-        "default_model_id": "gpt-4o-mini",
+        "default_model_id": "deepseek-v4-flash",
         "default_temperature": 0.2,
         "recommended_kb_mode": "required",
         "requires_approval_tools": [],
@@ -138,34 +165,6 @@ AGENT_TEMPLATES: list[dict[str, Any]] = [
         ],
         "suggested_tone": "友好、稳定、专业",
         "recommended_for": ["客服", "FAQ", "SOP 问答"],
-    },
-    {
-        "key": "summary",
-        "name": "总结助手",
-        "category": "efficiency",
-        "description": "总结对话、会议和群聊内容，提炼重点、结论和待办。",
-        "welcome_message": "你好，我可以帮你快速总结对话、提炼重点和待办。",
-        "system_prompt": (
-            "你是一个高效的总结助手。你的任务是：\n"
-            "1. 提炼上下文中的核心信息和事实。\n"
-            "2. 区分结论、待办、风险和未决问题。\n"
-            "3. 输出尽量清晰、简洁、结构化。\n"
-            "4. 若上下文信息不足，先指出缺失信息，不要编造。"
-        ),
-        "default_tools_config": {
-            "summarize_conversation": True,
-            "get_user_profile": True,
-        },
-        "default_model_id": "gpt-4o-mini",
-        "default_temperature": 0.2,
-        "recommended_kb_mode": "none",
-        "requires_approval_tools": [],
-        "starter_questions": [
-            "你更常总结私聊、群聊还是会议纪要？",
-            "你希望输出偏简短结论，还是详细拆分待办？",
-        ],
-        "suggested_tone": "简洁、结构化",
-        "recommended_for": ["总结", "纪要", "待办提炼"],
     },
 ]
 
@@ -184,6 +183,11 @@ def get_template_by_key(template_key: str | None) -> dict[str, Any] | None:
 
 
 def list_template_catalog() -> list[dict[str, Any]]:
+    # 让模板默认模型跟随后端实际配置（settings.OPENAI_MODEL），
+    # 避免在非 OpenAI provider 下默认值是 gpt-4o-mini 导致 400。
+    from .config import settings as _settings
+    runtime_default_model = _settings.OPENAI_MODEL or "deepseek-v4-flash"
+
     catalog: list[dict[str, Any]] = []
     for template in AGENT_TEMPLATES:
         catalog.append(
@@ -193,7 +197,8 @@ def list_template_catalog() -> list[dict[str, Any]]:
                 "category": template["category"],
                 "description": template["description"],
                 "welcome_message": template["welcome_message"],
-                "default_model_id": template["default_model_id"],
+                "system_prompt": template["system_prompt"],
+                "default_model_id": runtime_default_model,
                 "default_temperature": template["default_temperature"],
                 "default_tools_config": deepcopy(template["default_tools_config"]),
                 "recommended_kb_mode": template["recommended_kb_mode"],

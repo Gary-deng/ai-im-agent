@@ -54,7 +54,7 @@ class TestAgentLoop:
         agent_config = {
             "name": "Test Agent",
             "system_prompt": "You are a test agent",
-            "model_id": "gpt-4o-mini",
+            "model_id": "deepseek-v4-flash",
             "temperature": 0.7,
             "max_tokens": 500,
             "tools_config": {},
@@ -381,7 +381,7 @@ class TestConstants:
         from backend.constants import DefaultValues
 
         assert DefaultValues.DEFAULT_TEMPERATURE == 0.2
-        assert DefaultValues.DEFAULT_MAX_TOKENS == 700
+        assert DefaultValues.DEFAULT_MAX_TOKENS == 4000
         assert DefaultValues.DEFAULT_KB_TOP_K == 3
         assert "AI 助手" in DefaultValues.DEFAULT_WELCOME_MESSAGE
 

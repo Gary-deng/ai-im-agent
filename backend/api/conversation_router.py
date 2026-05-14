@@ -268,7 +268,7 @@ async def summarize_conversation(
                 api_key=api_key,
                 base_url=os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1"),
             )
-            model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+            model = os.getenv("OPENAI_MODEL", "deepseek-v4-flash")
             resp = await client.chat.completions.create(
                 model=model,
                 messages=[

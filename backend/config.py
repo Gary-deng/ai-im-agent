@@ -7,8 +7,8 @@ class Settings(BaseSettings):
     # LLM
     OPENAI_API_KEY: str = ""
     OPENAI_BASE_URL: str = "https://api.openai.com/v1"
-    OPENAI_MODEL: str = "gpt-4o-mini"
-    FAST_MODEL: str = "gpt-4o-mini"
+    OPENAI_MODEL: str = "deepseek-v4-flash"
+    FAST_MODEL: str = "deepseek-v4-flash"
     EMBEDDING_MODEL: str = "text-embedding-3-small"
 
     # App

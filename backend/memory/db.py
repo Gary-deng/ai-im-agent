@@ -88,9 +88,9 @@ CREATE_SQL = [
         description     TEXT DEFAULT '',
         welcome_message TEXT DEFAULT '你好！我是你的 AI 助手，有什么可以帮你的？',
         system_prompt   TEXT NOT NULL DEFAULT '',
-        model_id        TEXT NOT NULL DEFAULT 'gpt-4o-mini',
+        model_id        TEXT NOT NULL DEFAULT 'deepseek-v4-flash',
         temperature     REAL DEFAULT 0.20,
-        max_tokens      INTEGER DEFAULT 700,
+        max_tokens      INTEGER DEFAULT 4000,
         tools_config    TEXT NOT NULL DEFAULT '{}',
         kb_ids          TEXT NOT NULL DEFAULT '[]',
         kb_top_k        INTEGER DEFAULT 3,
@@ -300,6 +300,17 @@ CREATE_SQL = [
         tags        TEXT DEFAULT '[]',
         status      TEXT DEFAULT 'new',
         notes       TEXT DEFAULT '',
+        source      TEXT DEFAULT 'plaza',
+        created_at  DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    """,
+    # ── 广场评论区 ──────────────────────────────────────
+    """
+    CREATE TABLE IF NOT EXISTS plaza_comments (
+        id          TEXT PRIMARY KEY,
+        post_id     TEXT NOT NULL,
+        author_id   TEXT NOT NULL,
+        content     TEXT NOT NULL,
         created_at  DATETIME DEFAULT CURRENT_TIMESTAMP
     );
     """,
@@ -313,6 +324,40 @@ CREATE_SQL = [
         transcript      TEXT DEFAULT '',
         transcript_status TEXT DEFAULT 'pending',
         created_at      DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    """,
+    # ── 智能总结 ──────────────────────────────────────
+    """
+    CREATE TABLE IF NOT EXISTS summary_sessions (
+        id              TEXT PRIMARY KEY,
+        creator_id      TEXT NOT NULL,
+        title           TEXT NOT NULL,
+        source_type     TEXT NOT NULL DEFAULT 'free',
+        source_ids      TEXT NOT NULL DEFAULT '[]',
+        source_names    TEXT NOT NULL DEFAULT '[]',
+        status          TEXT NOT NULL DEFAULT 'pending',
+        summary_content TEXT DEFAULT '',
+        created_at      DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at      DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS summary_participants (
+        session_id  TEXT NOT NULL,
+        user_id     TEXT NOT NULL,
+        role        TEXT NOT NULL DEFAULT 'participant',
+        joined_at   DATETIME DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (session_id, user_id)
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS summary_messages (
+        id          TEXT PRIMARY KEY,
+        session_id  TEXT NOT NULL,
+        user_id     TEXT NOT NULL,
+        role        TEXT NOT NULL DEFAULT 'user',
+        content     TEXT NOT NULL,
+        created_at  DATETIME DEFAULT CURRENT_TIMESTAMP
     );
     """,
 ]
@@ -344,6 +389,7 @@ async def init_db() -> None:
             ("agent_invocation_logs", "user_message", "ALTER TABLE agent_invocation_logs ADD COLUMN user_message TEXT"),
             ("agent_invocation_logs", "agent_reply", "ALTER TABLE agent_invocation_logs ADD COLUMN agent_reply TEXT"),
             ("agents", "daily_quota", "ALTER TABLE agents ADD COLUMN daily_quota INTEGER DEFAULT 200"),
+            ("plaza_leads", "source", "ALTER TABLE plaza_leads ADD COLUMN source TEXT DEFAULT 'plaza'"),
         ]
         for table, col, sql in migrations:
             try:

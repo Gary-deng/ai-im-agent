@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { AgentCard } from "../components/agent/AgentCard";
 import { AgentCreateWizard } from "../components/agent/AgentCreateWizard";
 import { KbUploader } from "../components/agent/KbUploader";
-import { useAgentStore, Agent } from "../stores/agentStore";
+import { useAgentStore, Agent, ProviderMeta, ToolMeta } from "../stores/agentStore";
 import { useChatStore } from "../stores/chatStore";
 import { api } from "../api/client";
 
@@ -27,7 +27,7 @@ interface AgentStats {
 
 export function AgentRoute() {
   const navigate = useNavigate();
-  const { agents, loading, fetchAgents, updateAgent, deleteAgent, togglePause } = useAgentStore();
+  const { agents, loading, fetchAgents, updateAgent, deleteAgent, togglePause, fetchBuilderMeta } = useAgentStore();
   const { setActiveConv } = useChatStore();
   const [showWizard, setShowWizard] = useState(false);
   const [selectedAgent, setSelectedAgent] = useState<Agent | null>(null);
@@ -43,8 +43,18 @@ export function AgentRoute() {
   const [seedResult, setSeedResult] = useState<SeedResult | null>(null);
   const [fixing, setFixing] = useState(false);
   const [fixResult, setFixResult] = useState<string>("");
+  // 动态加载：当前 LLM provider + 全部工具元数据（用于配置面板）
+  const [provider, setProvider] = useState<ProviderMeta | null>(null);
+  const [toolMetas, setToolMetas] = useState<ToolMeta[]>([]);
 
-  useEffect(() => { fetchAgents(); }, []);
+  useEffect(() => {
+    fetchAgents();
+    // 拉取 builder meta（provider + tools），供详情页配置面板使用
+    fetchBuilderMeta().then((meta) => {
+      setProvider(meta.provider);
+      setToolMetas(meta.tools);
+    }).catch(() => {});
+  }, []);
 
   const openConfig = (agent: Agent) => {
     setSelectedAgent(agent);
@@ -92,16 +102,27 @@ export function AgentRoute() {
   const runPlayground = async () => {
     if (!selectedAgent || !playgroundInput.trim()) return;
     setPlaygroundRunning(true);
-    setPlaygroundOutput("思考中…");
+    setPlaygroundOutput("");
+    let hasReceivedAnyChunk = false;
     try {
-      // 调用后端 playground 接口（非流式，仅演示）
-      const result = await api.post<{ reply: string }>("/agents/playground", {
-        agent_id: selectedAgent.id,
-        message: playgroundInput,
-      });
-      setPlaygroundOutput(result.reply || "（无回复）");
+      await api.postStream(
+        "/agents/playground/stream",
+        {
+          agent_id: selectedAgent.id,
+          message: playgroundInput,
+          system_prompt: configForm.system_prompt || undefined,
+        },
+        (delta) => {
+          hasReceivedAnyChunk = true;
+          setPlaygroundOutput((prev) => prev + delta);
+        },
+        { timeout: 120000 },
+      );
+      if (!hasReceivedAnyChunk) {
+        setPlaygroundOutput("（无回复）");
+      }
     } catch (e: any) {
-      setPlaygroundOutput(`错误：${e.message}`);
+      setPlaygroundOutput((prev) => prev + (prev ? "\n\n" : "") + `❌ 错误：${e.message}`);
     } finally {
       setPlaygroundRunning(false);
     }
@@ -113,7 +134,7 @@ export function AgentRoute() {
     kb: "📚 知识库",
     logs: "📋 日志",
     analytics: "📊 分析",
-    playground: "🧪 Playground",
+    playground: "🧪 试用对话",
   };
 
   if (panel !== "list" && selectedAgent) {
@@ -154,11 +175,31 @@ export function AgentRoute() {
             <label>系统提示词</label>
             <textarea rows={8} value={configForm.system_prompt || ""} onChange={(e) => setConfigForm({ ...configForm, system_prompt: e.target.value })} />
 
-            <label>模型</label>
-            <select value={configForm.model_id || "gpt-4o-mini"} onChange={(e) => setConfigForm({ ...configForm, model_id: e.target.value })}>
-              <option value="gpt-4o-mini">GPT-4o mini</option>
-              <option value="gpt-4o">GPT-4o</option>
-              <option value="gpt-3.5-turbo">GPT-3.5 Turbo</option>
+            <label>
+              模型
+              {provider && (
+                <span style={{ marginLeft: 8, color: "#8b8b8b", fontSize: 12, fontWeight: "normal" }}>
+                  当前接入：{provider.provider_label}
+                </span>
+              )}
+            </label>
+            <select
+              value={configForm.model_id || provider?.current || ""}
+              onChange={(e) => setConfigForm({ ...configForm, model_id: e.target.value })}
+            >
+              {(provider?.models || []).map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                  {m.id === provider?.current ? "（推荐）" : ""}
+                </option>
+              ))}
+              {/* 兜底：configForm.model_id 不在 provider.models 列表里时也要能显示 */}
+              {provider && configForm.model_id && !provider.models.some((m) => m.id === configForm.model_id) && (
+                <option value={configForm.model_id}>{configForm.model_id}（当前设置 · 不在推荐清单）</option>
+              )}
+              {!provider && (
+                <option value="">（模型清单加载中…）</option>
+              )}
             </select>
 
             <label>温度 ({(configForm.temperature ?? 0.2).toFixed(2)})</label>
@@ -197,20 +238,61 @@ export function AgentRoute() {
               </label>
             </div>
 
-            <label>工具权限</label>
+            <label>
+              工具权限
+              <span style={{ marginLeft: 8, color: "#8b8b8b", fontSize: 12, fontWeight: "normal" }}>
+                勾选后 Agent 才能调用对应能力；带 ⚠️ 表示高风险，建议开启「需审批」
+              </span>
+            </label>
             <div className="tools-config">
-              {["search_knowledge_base", "web_search", "escalate_to_human", "get_user_profile", "translate_text", "summarize_conversation"].map((tool) => (
-                <label key={tool} className="check-label">
-                  <input type="checkbox"
-                    checked={!!(configForm.tools_config as Record<string, boolean>)?.[tool]}
-                    onChange={(e) => setConfigForm({
-                      ...configForm,
-                      tools_config: { ...(configForm.tools_config as Record<string, boolean>), [tool]: e.target.checked },
-                    })}
-                  />
-                  {tool}
-                </label>
-              ))}
+              {toolMetas.length === 0 && (
+                <p style={{ color: "#999", fontSize: 13 }}>工具列表加载中…</p>
+              )}
+              {toolMetas.map((tool) => {
+                const checked = !!(configForm.tools_config as Record<string, boolean>)?.[tool.key];
+                const isHighRisk = tool.risk_level === "high";
+                return (
+                  <label
+                    key={tool.key}
+                    className="check-label"
+                    title={tool.description}
+                    style={{
+                      display: "flex",
+                      alignItems: "flex-start",
+                      gap: 8,
+                      padding: "8px 10px",
+                      border: "1px solid #eee",
+                      borderRadius: 6,
+                      background: checked ? "#f5f3ff" : "#fff",
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      style={{ marginTop: 3 }}
+                      onChange={(e) =>
+                        setConfigForm({
+                          ...configForm,
+                          tools_config: {
+                            ...(configForm.tools_config as Record<string, boolean>),
+                            [tool.key]: e.target.checked,
+                          },
+                        })
+                      }
+                    />
+                    <span style={{ display: "flex", flexDirection: "column", flex: 1 }}>
+                      <span style={{ fontWeight: 500 }}>
+                        {isHighRisk ? "⚠️ " : ""}
+                        {tool.label}
+                        {tool.require_approval && (
+                          <span style={{ marginLeft: 6, fontSize: 11, color: "#dc6803" }}>需审批</span>
+                        )}
+                      </span>
+                      <span style={{ fontSize: 12, color: "#666", marginTop: 2 }}>{tool.description}</span>
+                    </span>
+                  </label>
+                );
+              })}
             </div>
 
             <button className="btn-primary" onClick={saveConfig} disabled={saving}>
@@ -317,28 +399,37 @@ export function AgentRoute() {
                 {playgroundRunning ? "运行中…" : "▶ 运行"}
               </button>
             </div>
-            {playgroundOutput && (
+            {(playgroundOutput || playgroundRunning) && (
               <div className="pg-output">
-                <div className="pg-output-label">Agent 回复</div>
-                <div className="pg-output-content">{playgroundOutput}</div>
+                <div className="pg-output-label">
+                  Agent 回复
+                  {playgroundRunning && (
+                    <span className="pg-streaming-dot">● 正在流式输出…</span>
+                  )}
+                </div>
+                <div className="pg-output-content">
+                  {playgroundOutput || <span style={{ color: "#94a3b8" }}>正在等待回复…</span>}
+                </div>
               </div>
             )}
-            <div className="pg-footer">
-              <button className="btn-secondary" onClick={saveConfig} disabled={saving}>
-                {saving ? "保存中…" : "💾 保存为正式配置"}
-              </button>
-            </div>
+            <p style={{ marginTop: 16, fontSize: 12, color: "#8b8b8b" }}>
+              提示：这里修改的系统提示词仅用于试用，不会保存。如要永久保存，请到「⚙️ 配置」tab 保存。
+            </p>
           </div>
         )}
       </div>
     );
   }
 
-  const handleSeed = async () => {
-    if (!confirm("将生成演示用户、群聊消息、朋友圈、广场帖子，确认继续？")) return;
+  const handleSeed = async (reset = false) => {
+    const msg = reset
+      ? "⚠️ 将先清空 4 个演示群和 4 个演示私聊的所有历史消息，然后重新生成完整数据集（约 340 条消息）。\n\n确认继续？"
+      : "将生成演示用户、群聊消息、朋友圈、广场帖子（约 340 条消息，幂等追加）。\n\n确认继续？";
+    if (!confirm(msg)) return;
     setSeeding(true);
     try {
-      const result = await api.post<SeedResult>("/demo/seed", {});
+      const url = reset ? "/demo/seed?reset=true" : "/demo/seed";
+      const result = await api.post<SeedResult>(url, {});
       setSeedResult(result);
     } catch (e: any) {
       alert(`生成失败: ${e.message}`);
@@ -352,8 +443,22 @@ export function AgentRoute() {
       <div className="agent-route-header">
         <h2>Agent 中心</h2>
         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-          <button className="btn-secondary" onClick={handleSeed} disabled={seeding} title="一键生成演示数据（群聊/朋友圈/广场）">
+          <button
+            className="btn-secondary"
+            onClick={() => handleSeed(false)}
+            disabled={seeding}
+            title="一键生成演示数据（4 群 + 4 私聊 + 朋友圈 + 广场，约 340 条消息）"
+          >
             {seeding ? "生成中…" : "🎬 生成演示数据"}
+          </button>
+          <button
+            className="btn-secondary"
+            onClick={() => handleSeed(true)}
+            disabled={seeding}
+            title="清空演示群/私聊消息后重新生成（用于把旧 seed 升级到新版完整数据）"
+            style={{ opacity: 0.75 }}
+          >
+            🔁 重置并重新生成
           </button>
           <button
             className="fix-agents-btn"
@@ -375,6 +480,26 @@ export function AgentRoute() {
             }}
           >
             {fixing ? "修复中…" : "🔧 修复 Agent 工具"}
+          </button>
+          <button
+            className="fix-agents-btn"
+            disabled={fixing}
+            title="把所有 Agent 的 model_id 同步为当前后端配置的模型（切换 LLM provider 后必点）"
+            onClick={async () => {
+              setFixing(true);
+              setFixResult("");
+              try {
+                const res = await api.post<any>("/demo/sync-model", {});
+                setFixResult(`✅ 已同步 ${res.updated_count} 个 Agent 的模型为 ${res.target_model}`);
+                await fetchAgents();
+              } catch (e: any) {
+                setFixResult(`❌ ${e.message}`);
+              } finally {
+                setFixing(false);
+              }
+            }}
+          >
+            🔄 同步 Agent 模型
           </button>
           <button className="btn-primary" onClick={() => setShowWizard(true)}>
             + 新建 Agent

@@ -22,7 +22,7 @@ async def _execute_approved_action(action_type: str, payload: dict, user_id: str
             from ..tools.social_tools import post_to_moments
             result = await post_to_moments(
                 content=payload.get("content", ""),
-                user_id=payload.get("user_id", user_id),
+                user_id=user_id,  # 始终使用认证用户 ID，忽略 payload 中可能被 LLM 伪造的 user_id
             )
             return f"✅ 朋友圈已发布：{result.get('content', '')[:50]}…" if result.get("success") else "❌ 发布失败"
 
@@ -32,7 +32,7 @@ async def _execute_approved_action(action_type: str, payload: dict, user_id: str
                 title=payload.get("title", ""),
                 content=payload.get("content", ""),
                 category=payload.get("category", "其他"),
-                user_id=payload.get("user_id", user_id),
+                user_id=user_id,  # 始终使用认证用户 ID
             )
             return f"✅ 广场帖子已发布：{result.get('title', '')}" if result.get("success") else "❌ 发布失败"
 
@@ -41,12 +41,32 @@ async def _execute_approved_action(action_type: str, payload: dict, user_id: str
             result = await send_summary_to_group(
                 group_id=payload.get("group_id", ""),
                 summary=payload.get("summary", ""),
-                user_id=payload.get("user_id", user_id),
+                user_id=user_id,  # 始终使用认证用户 ID
             )
             return "✅ 总结已发送到群聊" if result.get("success") else f"❌ 发送失败：{result.get('error', '')}"
 
         if action_type == "escalate_to_human":
             return "✅ 人工工单已记录"
+
+        if action_type == "engage_lead":
+            from ..tools.lead_tools import engage_lead as _engage_lead
+            result = await _engage_lead(
+                lead_id=payload.get("lead_id", ""),
+                agent_id=payload.get("agent_id", ""),
+                comment_text=payload.get("comment_text", ""),
+                user_id=user_id,
+            )
+            return f"✅ 已在帖子下评论互动" if result.get("success") else f"❌ 评论失败：{result.get('error', '')}"
+
+        if action_type == "send_lead_dm":
+            from ..tools.lead_tools import send_lead_dm as _send_lead_dm
+            result = await _send_lead_dm(
+                lead_id=payload.get("lead_id", ""),
+                agent_id=payload.get("agent_id", ""),
+                message=payload.get("message", ""),
+                user_id=user_id,
+            )
+            return f"✅ 已向线索发送私聊消息" if result.get("success") else f"❌ 私聊失败：{result.get('error', '')}"
 
         return f"✅ 动作「{action_type}」已执行"
     except Exception as e:

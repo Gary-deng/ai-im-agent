@@ -99,9 +99,9 @@ class DefaultValues:
     DEFAULT_AGENT_NAME = "未命名 Agent"
     DEFAULT_WELCOME_MESSAGE = "你好！我是你的 AI 助手，有什么可以帮你的？"
     DEFAULT_SYSTEM_PROMPT = "你是一个智能 IM 助手，可以帮助用户解答问题、完成任务。请用简洁专业的语言回复。"
-    DEFAULT_MODEL = "gpt-4o-mini"
+    DEFAULT_MODEL = "deepseek-v4-flash"
     DEFAULT_TEMPERATURE = 0.2
-    DEFAULT_MAX_TOKENS = 700
+    DEFAULT_MAX_TOKENS = 4000
     DEFAULT_KB_TOP_K = 3
     DEFAULT_WEB_SEARCH_QUOTA = 20
     DEFAULT_DAILY_QUOTA = 200

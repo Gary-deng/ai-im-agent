@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   BuilderDraft,
   KbMeta,
+  ProviderMeta,
   TemplateCatalogItem,
   ToolMeta,
   useAgentStore,
@@ -12,7 +13,7 @@ interface Props {
   onCreated: (agentId: string) => void;
 }
 
-type Mode = "templates" | "editor" | "builder";
+type Mode = "templates" | "custom_choice" | "editor" | "builder";
 
 const TOOL_LABELS: Record<string, string> = {
   get_user_profile: "读取用户画像",
@@ -26,6 +27,11 @@ const TOOL_LABELS: Record<string, string> = {
   list_user_groups: "列出群聊",
   summarize_group_chat: "总结群聊",
   send_summary_to_group: "发送群聊总结",
+  scan_social_for_leads: "扫描线索（广场/朋友圈）",
+  list_my_leads: "查看线索列表",
+  update_lead_status: "更新线索状态",
+  engage_lead: "评论互动线索",
+  send_lead_dm: "发送私聊消息",
 };
 
 // 模板卡片图标映射（按 key 匹配；前端补一份图标，与后端模板配套）
@@ -39,13 +45,21 @@ const TEMPLATE_ICONS: Record<string, string> = {
   general: "🤖",
 };
 
-// 自定义卡（不依赖后端模板列表）
+// 自定义入口卡片
 const CUSTOM_CARD = {
   key: "__custom__",
   icon: "✨",
-  name: "自定义",
-  description: "从空白开始，自行配置 Prompt、模型、工具和知识库。",
-  tags: ["完全自定义"],
+  name: "自定义创建",
+  description: "从空白开始配置，或通过对话让 AI 帮你生成 Agent。",
+  tags: ["灵活创建"],
+};
+
+const BUILDER_CARD = {
+  key: "__choice_builder__",
+  icon: "💬",
+  name: "对话引导创建",
+  description: "通过和 Builder 对话，描述你的需求，由 AI 帮你撰写提示词并推荐工具和知识库。",
+  tags: ["AI 辅助"],
 };
 
 const emptyForm = {
@@ -53,7 +67,7 @@ const emptyForm = {
   description: "",
   welcome_message: "",
   system_prompt: "",
-  model_id: "gpt-4o-mini",
+  model_id: "", // 真实默认由后端 /agents/meta/models 的 current 决定
   temperature: 0.2,
   kb_must_cite: false,
   web_search_enabled: false,
@@ -76,13 +90,13 @@ export function AgentCreateWizard({ onClose, onCreated }: Props) {
   const [templates, setTemplates] = useState<TemplateCatalogItem[]>([]);
   const [tools, setTools] = useState<ToolMeta[]>([]);
   const [kbs, setKbs] = useState<KbMeta[]>([]);
+  const [provider, setProvider] = useState<ProviderMeta | null>(null);
   const [loadingMeta, setLoadingMeta] = useState(true);
 
   // 表单 & 提交状态
   const [form, setForm] = useState(emptyForm);
   const [selectedKbIds, setSelectedKbIds] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
-  const [creatingTplKey, setCreatingTplKey] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [activeTpl, setActiveTpl] = useState<TemplateCatalogItem | null>(null);
 
@@ -108,6 +122,11 @@ export function AgentCreateWizard({ onClose, onCreated }: Props) {
         setTemplates(meta.templates);
         setTools(meta.tools);
         setKbs(meta.kbs);
+        setProvider(meta.provider);
+        // 同步表单的默认 model_id 为后端推荐值（避免硬编码 gpt-4o-mini）
+        if (meta.provider?.current) {
+          setForm((prev) => prev.model_id ? prev : { ...prev, model_id: meta.provider!.current });
+        }
       })
       .catch((e) => {
         if (!mounted) return;
@@ -138,8 +157,10 @@ export function AgentCreateWizard({ onClose, onCreated }: Props) {
       name: template.name,
       description: template.description,
       welcome_message: template.welcome_message,
-      system_prompt: "", // 后端 finalize 时会按 template_key 填充
-      model_id: template.default_model_id,
+      // 直接把模板默认 Prompt 展示出来供用户审视/修改（而不是留空让后端填充）
+      system_prompt: template.system_prompt || "",
+      // 默认模型跟随后端 provider.current（如 glm-4-flash），后端模板里也已对齐
+      model_id: provider?.current || template.default_model_id,
       temperature: template.default_temperature,
       kb_must_cite: template.recommended_kb_mode === "required",
       web_search_enabled: !!template.default_tools_config.web_search,
@@ -149,30 +170,6 @@ export function AgentCreateWizard({ onClose, onCreated }: Props) {
     setSelectedKbIds([]);
   };
 
-  // ---- 一键创建：直接用模板默认配置建 Agent ----
-  const quickCreate = async (template: TemplateCatalogItem) => {
-    setError("");
-    setCreatingTplKey(template.key);
-    try {
-      const agent = await createAgent({
-        name: template.name,
-        description: template.description,
-        welcome_message: template.welcome_message,
-        model_id: template.default_model_id,
-        temperature: template.default_temperature,
-        tools_config: { ...template.default_tools_config },
-        kb_must_cite: template.recommended_kb_mode === "required",
-        web_search_enabled: !!template.default_tools_config.web_search,
-        kb_ids: [],
-      });
-      onCreated(agent.id);
-    } catch (e: any) {
-      setError(e.message || "创建失败");
-    } finally {
-      setCreatingTplKey(null);
-    }
-  };
-
   // ---- 跳到高级编辑（带模板预填） ----
   const editFromTemplate = (template: TemplateCatalogItem) => {
     applyTemplateToForm(template);
@@ -180,12 +177,25 @@ export function AgentCreateWizard({ onClose, onCreated }: Props) {
   };
 
   // ---- 自定义（空表单 → 编辑） ----
-  const startCustom = () => {
+  const startCustomChoice = () => {
+    setError("");
+    setMode("custom_choice");
+  };
+
+  // ---- 从空白开始编辑 ----
+  const startCustomBlank = () => {
     setActiveTpl(null);
-    setForm(emptyForm);
+    setForm({ ...emptyForm, model_id: provider?.current || "" });
     setSelectedKbIds([]);
     setPreviewReply("");
     setMode("editor");
+  };
+
+  // ---- 对话引导创建（进入 Builder 模式） ----
+  const startBuilderFromChoice = async () => {
+    setActiveTpl(null);
+    setError("");
+    await openBuilder();
   };
 
   // ---- 保存（高级编辑提交） ----
@@ -216,7 +226,7 @@ export function AgentCreateWizard({ onClose, onCreated }: Props) {
       description: draft.description || "",
       welcome_message: draft.welcome_message || "",
       system_prompt: draft.system_prompt || "",
-      model_id: draft.model_id || "gpt-4o-mini",
+      model_id: draft.model_id || provider?.current || "",
       temperature: draft.temperature ?? 0.2,
       kb_must_cite: !!draft.kb_must_cite,
       web_search_enabled: !!draft.web_search_enabled,
@@ -374,24 +384,17 @@ export function AgentCreateWizard({ onClose, onCreated }: Props) {
                       <div className="tpl-card-actions">
                         <button
                           className="btn-primary tpl-btn-primary"
-                          disabled={creatingTplKey === t.key}
-                          onClick={() => quickCreate(t)}
-                        >
-                          {creatingTplKey === t.key ? "创建中…" : "立即创建"}
-                        </button>
-                        <button
-                          className="btn-secondary tpl-btn-secondary"
-                          disabled={!!creatingTplKey}
                           onClick={() => editFromTemplate(t)}
+                          title="进入详细配置（名称 / Prompt / 模型 / 工具权限），可在创建前修改"
                         >
-                          先调整再创建
+                          开始配置 →
                         </button>
                       </div>
                     </div>
                   ))}
 
                   {/* 自定义卡片 */}
-                  <div className="tpl-card tpl-card-custom" onClick={startCustom}>
+                  <div className="tpl-card tpl-card-custom" onClick={startCustomChoice}>
                     <div className="tpl-card-icon">{CUSTOM_CARD.icon}</div>
                     <div className="tpl-card-name">{CUSTOM_CARD.name}</div>
                     <div className="tpl-card-desc">{CUSTOM_CARD.description}</div>
@@ -401,12 +404,42 @@ export function AgentCreateWizard({ onClose, onCreated }: Props) {
                       ))}
                     </div>
                     <div className="tpl-card-actions">
-                      <button className="btn-primary tpl-btn-primary">从空白开始</button>
+                      <button className="btn-primary tpl-btn-primary">开始创建</button>
                     </div>
                   </div>
                 </div>
 
                 {error && <div className="form-error">{error}</div>}
+              </div>
+            )}
+
+            {/* ============ Mode: 自定义方式选择 ============ */}
+            {mode === "custom_choice" && (
+              <div className="custom-choice-mode">
+                <p className="choice-subtitle">选择一种方式创建你的专属 Agent</p>
+
+                <div className="choice-cards">
+                  <div className="choice-card" onClick={startCustomBlank}>
+                    <div className="choice-icon">✏️</div>
+                    <h4>从空白开始创建</h4>
+                    <p>自行填写系统提示词、选择工具权限和知识库。适合对 Prompt 工程熟悉的用户。</p>
+                    <span className="choice-action">开始配置 →</span>
+                  </div>
+
+                  <div className="choice-card" onClick={startBuilderFromChoice}>
+                    <div className="choice-icon">💬</div>
+                    <h4>对话引导创建</h4>
+                    <p>和 AI 助手对话，描述你的需求。AI 将自动帮你撰写提示词、推荐工具和知识库。</p>
+                    <span className="choice-action">开始对话 →</span>
+                  </div>
+                </div>
+
+                <div className="choice-footer">
+                  <span>需要帮助？</span>
+                  <a href="#" onClick={(e) => { e.preventDefault(); alert("请联系技术人员：dev@ai-im.local"); }}>
+                    联系工作人员，让技术人员为你创建专属 Agent
+                  </a>
+                </div>
               </div>
             )}
 
@@ -443,23 +476,44 @@ export function AgentCreateWizard({ onClose, onCreated }: Props) {
                     onChange={(e) => setForm({ ...form, welcome_message: e.target.value })}
                   />
 
-                  <label>系统提示词（Prompt）</label>
+                  <label>
+                    系统提示词（Prompt）
+                    {activeTpl && (
+                      <span style={{ marginLeft: 8, color: "#8b8b8b", fontSize: 12, fontWeight: "normal" }}>
+                        已填入「{activeTpl.name}」默认 Prompt，可直接修改
+                      </span>
+                    )}
+                  </label>
                   <textarea
-                    rows={6}
+                    rows={8}
                     value={form.system_prompt}
                     onChange={(e) => setForm({ ...form, system_prompt: e.target.value })}
-                    placeholder={activeTpl ? "留空将使用模板内置 Prompt" : "请输入让 Agent 扮演的角色和行为指令…"}
+                    placeholder={activeTpl ? "" : "请输入让 Agent 扮演的角色和行为指令…"}
                   />
 
                   <div className="form-row-grid">
                     <div>
-                      <label>模型</label>
+                      <label>
+                        模型
+                        {provider && (
+                          <span style={{ marginLeft: 8, color: "#8b8b8b", fontSize: 12, fontWeight: "normal" }}>
+                            当前接入：{provider.provider_label}
+                          </span>
+                        )}
+                      </label>
                       <select
                         value={form.model_id}
                         onChange={(e) => setForm({ ...form, model_id: e.target.value })}
                       >
-                        <option value="gpt-4o-mini">GPT-4o mini（推荐）</option>
-                        <option value="gpt-4o">GPT-4o（高质量）</option>
+                        {(provider?.models || []).map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                            {m.id === provider?.current ? "（当前默认）" : ""}
+                          </option>
+                        ))}
+                        {!provider && (
+                          <option value="">（模型清单加载中…）</option>
+                        )}
                       </select>
                     </div>
                     <div>
@@ -554,14 +608,34 @@ export function AgentCreateWizard({ onClose, onCreated }: Props) {
                 <div className="builder-chat-area">
                   <div className="builder-messages">
                     {builderMessages.length === 0 ? (
-                      <p className="builder-empty">Builder 正在准备…</p>
+                      <div className="builder-welcome">
+                        <div className="builder-welcome-icon">🤖</div>
+                        <h4>你好，我是 Agent Builder</h4>
+                        <p>告诉我你想创建一个什么样的 Agent，我会帮你：</p>
+                        <ul>
+                          <li>撰写合适的系统提示词</li>
+                          <li>推荐需要的工具权限</li>
+                          <li>建议绑定哪些知识库</li>
+                        </ul>
+                        <p className="builder-welcome-hint">试试描述你的需求，比如：<br/>"我需要一个客服 Agent，负责处理退款和投诉，语气要专业友好"</p>
+                        {builderBusy && <div className="loading-spinner" style={{ marginTop: 16 }} />}
+                      </div>
                     ) : (
                       builderMessages.map((m, i) => (
                         <div key={i} className={`builder-message ${m.role}`}>
-                          <div className="builder-message-role">{m.role === "assistant" ? "Builder" : "你"}</div>
+                          <div className="builder-message-role">{m.role === "assistant" ? "🤖 Builder" : "👤 你"}</div>
                           <div className="builder-message-body">{m.content}</div>
                         </div>
                       ))
+                    )}
+                    {builderBusy && builderMessages.length > 0 && (
+                      <div className="builder-message assistant">
+                        <div className="builder-message-role">🤖 Builder</div>
+                        <div className="builder-message-body">
+                          <div className="loading-spinner" />
+                          <span style={{ marginLeft: 8, color: "#94a3b8" }}>正在分析你的需求…</span>
+                        </div>
+                      </div>
                     )}
                   </div>
                   <div className="builder-input-box">
@@ -569,11 +643,17 @@ export function AgentCreateWizard({ onClose, onCreated }: Props) {
                       rows={3}
                       value={builderInput}
                       onChange={(e) => setBuilderInput(e.target.value)}
-                      placeholder="告诉 Builder 这个 Agent 的目标、服务对象、特殊要求…"
+                      placeholder="描述这个 Agent 的目标、服务对象、风格语气…"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.shiftKey) {
+                          e.preventDefault();
+                          sendBuilder();
+                        }
+                      }}
                     />
                     <div className="builder-input-actions">
                       <button className="btn-primary" onClick={sendBuilder} disabled={builderBusy || !builderInput.trim()}>
-                        {builderBusy ? "整理中…" : "继续澄清"}
+                        {builderBusy ? "思考中…" : "发送 →"}
                       </button>
                     </div>
                   </div>
@@ -581,50 +661,59 @@ export function AgentCreateWizard({ onClose, onCreated }: Props) {
 
                 <div className="builder-draft-side">
                   <div className="builder-panel-header">
-                    <h4>实时草案</h4>
+                    <h4>📋 实时草案</h4>
                     {builderDraft?.ready_to_create ? (
-                      <span className="draft-ready-tag">可创建</span>
+                      <span className="draft-ready-tag">✅ 可创建</span>
                     ) : (
-                      <span className="draft-pending-tag">待完善</span>
+                      <span className="draft-pending-tag">⏳ 待完善</span>
                     )}
                   </div>
 
-                  {builderDraft && (
+                  {builderDraft ? (
                     <>
                       <div className="builder-draft-summary">
                         <div><span>名称</span><strong>{builderDraft.name || "—"}</strong></div>
                         <div><span>目标</span><strong>{builderDraft.goal || "—"}</strong></div>
                         <div><span>服务对象</span><strong>{builderDraft.audience || "—"}</strong></div>
-                        <div><span>缺失字段</span><strong>{builderDraft.missing_fields.join("、") || "无"}</strong></div>
+                        <div><span>语气风格</span><strong>{builderDraft.tone || "—"}</strong></div>
+                        <div><span>Prompt 预览</span><strong style={{ fontSize: 12, fontFamily: "monospace", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{(builderDraft.system_prompt || "—").slice(0, 120)}{(builderDraft.system_prompt || "").length > 120 ? "…" : ""}</strong></div>
+                        {builderDraft.missing_fields.length > 0 && (
+                          <div><span>还需确认</span><strong style={{ color: "#eab308" }}>{builderDraft.missing_fields.join("、")}</strong></div>
+                        )}
                       </div>
 
                       {builderSessionId && (
                         <div className="builder-preview-test">
-                          <strong>创建前预览</strong>
+                          <strong>🧪 预览测试</strong>
                           <textarea
                             rows={2}
                             value={previewMessage}
                             onChange={(e) => setPreviewMessage(e.target.value)}
+                            placeholder="输入一条测试消息…"
                           />
                           <button className="btn-secondary" onClick={runPreview} disabled={previewing || !previewMessage.trim()}>
-                            {previewing ? "预览中…" : "测试一下"}
+                            {previewing ? "生成中…" : "测试一下"}
                           </button>
                           {previewReply && (
                             <div className="builder-preview-output">
-                              <span>预览回复</span>
+                              <span>Agent 回复</span>
                               <pre>{previewReply}</pre>
                             </div>
                           )}
                         </div>
                       )}
                     </>
+                  ) : (
+                    <div className="builder-draft-empty">
+                      <p>开始对话后，草稿将在这里实时更新</p>
+                    </div>
                   )}
 
                   {error && <div className="form-error">{error}</div>}
 
-                  <div className="editor-footer-actions" style={{ marginTop: 12 }}>
-                    <button className="btn-secondary" onClick={() => setMode("editor")}>
-                      切到表单编辑
+                  <div className="builder-footer">
+                    <button className="btn-secondary" onClick={() => setMode("custom_choice")}>
+                      ← 返回选择
                     </button>
                     <button
                       className="btn-primary"

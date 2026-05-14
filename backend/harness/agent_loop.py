@@ -5,6 +5,7 @@ import re
 import time
 import uuid
 import asyncio
+import inspect
 
 import aiosqlite
 from ..config import settings
@@ -100,8 +101,8 @@ async def _run_tool(
         if spec and spec.require_approval:
             # 确保 payload 里有 user_id，以便审批后执行时使用
             payload_with_uid = {**args}
-            if user_id and "user_id" not in payload_with_uid:
-                payload_with_uid["user_id"] = user_id
+            if user_id:
+                payload_with_uid["user_id"] = user_id  # 始终用真实 user_id，覆盖 LLM 可能生成的假 ID
             action_id = await PendingStore.enqueue(
                 agent_id=agent_id,
                 action_type=name,
@@ -151,8 +152,15 @@ async def _run_tool(
     # 通过通用 ToolRegistry 执行扩展工具
     spec = get_tool(name)
     if spec:
+        # 自动注入 agent_id 和 user_id（如果 handler 需要）
+        sig = inspect.signature(spec.handler)
+        call_args = {**args}
+        if "agent_id" in sig.parameters and "agent_id" not in call_args:
+            call_args["agent_id"] = agent_id
+        if "user_id" in sig.parameters and "user_id" not in call_args:
+            call_args["user_id"] = user_id
         result = await asyncio.wait_for(
-            spec.handler(**args),
+            spec.handler(**call_args),
             timeout=settings.TOOL_TIMEOUT_SECONDS,
         )
         if isinstance(result, (dict, list)):
@@ -176,9 +184,11 @@ async def run_agent_with_config(
     tool_schemas = assemble_tools(agent_cfg)
     system_prompt = build_system_prompt(agent_cfg)
     kb_ids: list[str] = agent_cfg.get("kb_ids") or []
-    model = agent_cfg.get("model_id") or settings.OPENAI_MODEL
+    # 自动降级：若 agent.model_id 不在当前 provider 模型清单里，fallback 到 settings.OPENAI_MODEL
+    from ..llm_providers import resolve_model
+    model = resolve_model(agent_cfg.get("model_id"))
     temperature = float(agent_cfg.get("temperature") or 0.2)
-    max_tokens = int(agent_cfg.get("max_tokens") or 700)
+    max_tokens = int(agent_cfg.get("max_tokens") or 4000)
 
     # ── (4 号) 默认把用户画像注入 system prompt，无需 Agent 主动调用工具 ──
     if not agent_cfg.get("is_builder_agent") and user_id:
@@ -217,6 +227,10 @@ async def run_agent_with_config(
             )
             choice = resp.choices[0].message
             asst_msg: dict = {"role": "assistant", "content": choice.content or ""}
+            # DeepSeek 推理模型要求 reasoning_content 必须在多轮对话中回传
+            reasoning = getattr(choice, "reasoning_content", None)
+            if reasoning:
+                asst_msg["reasoning_content"] = reasoning
             if choice.tool_calls:
                 asst_msg["tool_calls"] = [
                     {
@@ -345,7 +359,7 @@ async def run_agent(
             "system_prompt": "你是 IM 场景深度推理助手。可按需调用工具解决问题。完成分析后给出简洁可执行答复。",
             "model_id": settings.OPENAI_MODEL,
             "temperature": 0.2,
-            "max_tokens": 700,
+            "max_tokens": 4000,
             "tools_config": {
                 "read_user_profile": True,
                 "read_knowledge_base": True,

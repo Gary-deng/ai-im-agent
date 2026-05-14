@@ -31,6 +31,7 @@ export interface TemplateCatalogItem {
   category: string;
   description: string;
   welcome_message: string;
+  system_prompt: string;
   default_model_id: string;
   default_temperature: number;
   default_tools_config: Record<string, boolean>;
@@ -39,6 +40,20 @@ export interface TemplateCatalogItem {
   starter_questions: string[];
   suggested_tone: string;
   recommended_for: string[];
+}
+
+export interface ModelOption {
+  id: string;
+  label: string;
+  free: boolean;
+}
+
+export interface ProviderMeta {
+  provider: string;
+  provider_label: string;
+  base_url: string;
+  current: string;
+  models: ModelOption[];
 }
 
 export interface ToolMeta {
@@ -100,7 +115,7 @@ interface AgentState {
   updateAgent: (id: string, data: Partial<Agent>) => Promise<Agent>;
   deleteAgent: (id: string) => Promise<void>;
   togglePause: (id: string) => Promise<void>;
-  fetchBuilderMeta: () => Promise<{ templates: TemplateCatalogItem[]; tools: ToolMeta[]; kbs: KbMeta[] }>;
+  fetchBuilderMeta: () => Promise<{ templates: TemplateCatalogItem[]; tools: ToolMeta[]; kbs: KbMeta[]; provider: ProviderMeta | null }>;
   createBuilderSession: (templateKey?: string | null) => Promise<BuilderSession>;
   chatBuilder: (payload: { builder_session_id: string; message: string; selected_kb_ids?: string[] }) => Promise<BuilderSession>;
   confirmBuilder: (builder_session_id: string, draft?: BuilderDraft | null) => Promise<Agent>;
@@ -155,20 +170,25 @@ export const useAgentStore = create<AgentState>((set) => ({
   },
 
   fetchBuilderMeta: async () => {
-    // 三个接口并行；任何一个失败都不影响其他（模板优先级最高，必须显示）
-    const [tplRes, toolRes, kbRes] = await Promise.allSettled([
+    // 四个接口并行；任何一个失败都不影响其他（模板优先级最高，必须显示）
+    const [tplRes, toolRes, kbRes, modelsRes] = await Promise.allSettled([
       api.get<TemplateCatalogItem[]>("/agents/meta/templates"),
       api.get<ToolMeta[]>("/agents/meta/tools"),
       api.get<KbMeta[]>("/agents/meta/kbs"),
+      api.get<ProviderMeta>("/agents/meta/models"),
     ]);
     const templates = tplRes.status === "fulfilled" ? tplRes.value : [];
     const tools = toolRes.status === "fulfilled" ? toolRes.value : [];
     const kbs = kbRes.status === "fulfilled" ? kbRes.value : [];
+    const provider = modelsRes.status === "fulfilled" ? modelsRes.value : null;
     if (tplRes.status === "rejected") {
       console.error("[agent] 模板加载失败:", tplRes.reason);
     }
+    if (modelsRes.status === "rejected") {
+      console.error("[agent] 模型清单加载失败:", modelsRes.reason);
+    }
     set({ templateCatalog: templates });
-    return { templates, tools, kbs };
+    return { templates, tools, kbs, provider };
   },
 
   createBuilderSession: async (templateKey) => {

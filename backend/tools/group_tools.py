@@ -67,11 +67,12 @@ async def summarize_group_chat(group_id: str, limit: int = 50) -> str:
     )
 
     from ..llm_client import get_client, has_real_llm
+    from ..config import settings
 
     if has_real_llm():
         client = get_client()
         resp = await client.chat.completions.create(
-            model="gpt-4o-mini",
+            model=settings.OPENAI_MODEL,
             messages=[
                 {"role": "system", "content": system_content},
                 {"role": "user", "content": "群聊记录如下：\n\n" + dialogue},

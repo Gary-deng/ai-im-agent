@@ -9,6 +9,9 @@ interface Props {
 }
 
 const MODEL_LABELS: Record<string, string> = {
+  "deepseek-v4-flash": "DeepSeek V4 Flash",
+  "deepseek-chat": "DeepSeek V3",
+  "deepseek-reasoner": "DeepSeek R1",
   "gpt-4o-mini": "GPT-4o mini",
   "gpt-4o": "GPT-4o",
   "gpt-4": "GPT-4",

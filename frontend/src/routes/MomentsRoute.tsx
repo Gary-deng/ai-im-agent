@@ -252,9 +252,9 @@ export function MomentsRoute() {
               </div>
             </div>
             <div className="moment-content">{m.content}</div>
-            {m.tags && JSON.parse(m.tags || "[]").length > 0 && (
+            {m.tags && (Array.isArray(m.tags) ? m.tags : JSON.parse(m.tags || "[]")).length > 0 && (
               <div className="moment-tags">
-                {JSON.parse(m.tags || "[]").map((tag: string) => (
+                {(Array.isArray(m.tags) ? m.tags : JSON.parse(m.tags || "[]")).map((tag: string) => (
                   <span key={tag} className="tag">#{tag}</span>
                 ))}
               </div>

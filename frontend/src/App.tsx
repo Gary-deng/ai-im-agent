@@ -7,6 +7,7 @@ import { ContactsRoute } from "./routes/ContactsRoute";
 import { AgentRoute } from "./routes/AgentRoute";
 import { MomentsRoute } from "./routes/MomentsRoute";
 import { PlazaRoute } from "./routes/PlazaRoute";
+import { SmartSummaryRoute } from "./routes/SmartSummaryRoute";
 
 interface LLMStatus {
   llm_mode: "real" | "mock";
@@ -38,6 +39,7 @@ function MainLayout() {
     { to: "/agent",    icon: "🤖", label: "Agent" },
     { to: "/moments",  icon: "📸", label: "朋友圈" },
     { to: "/plaza",    icon: "🏛️", label: "广场" },
+    { to: "/summary",  icon: "📝", label: "智能总结" },
   ];
 
   return (
@@ -107,6 +109,7 @@ OPENAI_MODEL=glm-4-flash`}</pre>
             <Route path="/agent"    element={<AgentRoute />} />
             <Route path="/moments"  element={<MomentsRoute />} />
             <Route path="/plaza"    element={<PlazaRoute />} />
+            <Route path="/summary"  element={<SmartSummaryRoute />} />
             <Route path="*"         element={<Navigate to="/chat" replace />} />
           </Routes>
         </div>

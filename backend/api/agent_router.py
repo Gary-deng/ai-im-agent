@@ -28,9 +28,9 @@ class AgentCreateRequest(BaseModel):
     avatar_url: str = ""
     welcome_message: str = "你好！我是你的 AI 助手，有什么可以帮你的？"
     system_prompt: str = ""
-    model_id: str = "gpt-4o-mini"
+    model_id: str = "deepseek-v4-flash"
     temperature: float = 0.2
-    max_tokens: int = 700
+    max_tokens: int = 4000
     tools_config: dict = Field(default_factory=dict)
     kb_ids: list[str] = Field(default_factory=list)
     kb_top_k: int = 3
@@ -120,6 +120,16 @@ async def list_tool_meta():
 @router.get("/meta/kbs")
 async def list_builder_kbs(user_id: str = Depends(get_current_user_id)):
     return await KbStore.list_kbs(user_id)
+
+
+@router.get("/meta/models")
+async def list_available_models():
+    """
+    返回当前后端 LLM provider 可用的模型清单（用于 Agent 创建页的模型下拉）。
+    根据 settings.OPENAI_BASE_URL 自动识别厂商（智谱/DeepSeek/Moonshot/OpenAI 等）。
+    """
+    from ..llm_providers import get_current_provider
+    return get_current_provider()
 
 
 @router.get("/{agent_id}")
@@ -275,7 +285,7 @@ async def preview_builder_agent(
             {"role": "system", "content": sys_prompt},
             {"role": "user", "content": body.message},
         ],
-        max_tokens=payload.get("max_tokens") or 700,
+        max_tokens=payload.get("max_tokens") or 4000,
         temperature=float(payload.get("temperature") or 0.2),
     )
     reply = resp.choices[0].message.content or ""
@@ -292,7 +302,9 @@ async def playground(body: PlaygroundRequest, user_id: str = Depends(get_current
         raise HTTPException(status_code=404, detail="Agent 不存在")
 
     sys_prompt = body.system_prompt or agent.get("system_prompt") or "你是一个助手。"
-    model = agent.get("model_id") or _settings.OPENAI_MODEL
+    # 自动降级：若 agent.model_id 不在当前 provider 模型清单里，fallback 到 settings.OPENAI_MODEL
+    from ..llm_providers import resolve_model
+    model = resolve_model(agent.get("model_id"))
 
     if not has_real_llm():
         return {"reply": f"[Mock] Agent「{agent['name']}」收到：{body.message}\n（未配置 OPENAI_API_KEY，返回 Mock 响应）"}
@@ -304,8 +316,72 @@ async def playground(body: PlaygroundRequest, user_id: str = Depends(get_current
             {"role": "system", "content": sys_prompt},
             {"role": "user", "content": body.message},
         ],
-        max_tokens=agent.get("max_tokens") or 700,
+        max_tokens=agent.get("max_tokens") or 4000,
         temperature=float(agent.get("temperature") or 0.2),
     )
     reply = resp.choices[0].message.content or ""
     return {"reply": reply}
+
+
+@router.post("/playground/stream")
+async def playground_stream(
+    body: PlaygroundRequest,
+    user_id: str = Depends(get_current_user_id),
+):
+    """
+    Playground 流式版：用 SSE 边推边返回，首字延迟 < 1s，体感比一次性返回快很多。
+    协议：text/event-stream，每条事件 `data: {"delta": "..."}\\n\\n`，结束发 `data: [DONE]\\n\\n`。
+    """
+    import json
+    from fastapi.responses import StreamingResponse
+    from ..llm_client import get_client, has_real_llm
+    from ..llm_providers import resolve_model
+
+    agent = await AgentStore.get(body.agent_id)
+    if not agent:
+        raise HTTPException(status_code=404, detail="Agent 不存在")
+
+    sys_prompt = body.system_prompt or agent.get("system_prompt") or "你是一个助手。"
+    model = resolve_model(agent.get("model_id"))
+    max_tokens = int(agent.get("max_tokens") or 4000)
+    temperature = float(agent.get("temperature") or 0.2)
+    agent_name = agent["name"]
+    user_message = body.message
+
+    async def event_generator():
+        if not has_real_llm():
+            mock = f"[Mock] Agent「{agent_name}」收到：{user_message}\n（未配置 OPENAI_API_KEY）"
+            yield f"data: {json.dumps({'delta': mock}, ensure_ascii=False)}\n\n"
+            yield "data: [DONE]\n\n"
+            return
+        try:
+            client = get_client()
+            stream = await client.chat.completions.create(
+                model=model,
+                messages=[
+                    {"role": "system", "content": sys_prompt},
+                    {"role": "user", "content": user_message},
+                ],
+                max_tokens=max_tokens,
+                temperature=temperature,
+                stream=True,
+            )
+            async for chunk in stream:
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta.content
+                if delta:
+                    yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
+            yield "data: [DONE]\n\n"
+        except Exception as e:
+            yield f"data: {json.dumps({'error': f'{type(e).__name__}: {e}'}, ensure_ascii=False)}\n\n"
+            yield "data: [DONE]\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",  # 关掉 nginx 缓冲（若有）
+        },
+    )

@@ -164,9 +164,8 @@ def _register_builtin_tools() -> None:
             "properties": {
                 "group_id": {"type": "string", "description": "目标群组 ID"},
                 "summary": {"type": "string", "description": "要发送的总结内容"},
-                "user_id": {"type": "string", "description": "发送人 ID"},
             },
-            "required": ["group_id", "summary", "user_id"],
+            "required": ["group_id", "summary"],
         },
         handler=send_summary_to_group,
         permission_key="send_summary_to_group",
@@ -183,9 +182,8 @@ def _register_builtin_tools() -> None:
             "type": "object",
             "properties": {
                 "content": {"type": "string", "description": "要发布的朋友圈文案内容"},
-                "user_id": {"type": "string", "description": "发布人用户 ID"},
             },
-            "required": ["content", "user_id"],
+            "required": ["content"],
         },
         handler=post_to_moments,
         permission_key="post_to_moments",
@@ -201,9 +199,8 @@ def _register_builtin_tools() -> None:
                 "title": {"type": "string", "description": "帖子标题"},
                 "content": {"type": "string", "description": "帖子正文"},
                 "category": {"type": "string", "description": "分类，如：产品、技术、营销、运营", "default": "其他"},
-                "user_id": {"type": "string", "description": "发布人用户 ID"},
             },
-            "required": ["content", "user_id"],
+            "required": ["content"],
         },
         handler=post_to_plaza,
         permission_key="post_to_plaza",
@@ -289,6 +286,130 @@ def _register_builtin_tools() -> None:
         },
         handler=_draft_agent_profile_handler,
         permission_key="builder_draft_agent_profile",
+    ))
+
+    # ── 销售 Agent 线索工具 ────────────────────────────────────────────────
+    from ..tools.lead_tools import (
+        scan_social_for_leads,
+        list_my_leads,
+        update_lead_status,
+        engage_lead,
+        send_lead_dm,
+        LEAD_STATUSES,
+    )
+
+    register_tool(ToolSpec(
+        name="scan_social_for_leads",
+        description=(
+            "扫描广场帖子和朋友圈内容，自动识别潜在销售线索。"
+            "使用关键词和意图信号（求购/咨询/价格/联系方式等）打分，"
+            "返回高价值线索列表。建议定期执行此工具以发现新商机。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "source": {
+                    "type": "string",
+                    "description": "扫描来源：plaza（广场）或 moments（朋友圈）",
+                    "enum": ["plaza", "moments"],
+                },
+                "keywords": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "可选关键词，如 ['求购','咨询','价格','推荐','采购']",
+                },
+                "max_items": {
+                    "type": "integer",
+                    "description": "最多扫描条数，默认 15",
+                },
+            },
+            "required": ["source"],
+        },
+        handler=scan_social_for_leads,
+        permission_key="scan_social_for_leads",
+        require_approval=False,
+    ))
+
+    register_tool(ToolSpec(
+        name="list_my_leads",
+        description="查看当前销售 Agent 已识别到的所有线索列表，可按状态过滤。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "status": {
+                    "type": "string",
+                    "description": "可选过滤：new/contacted/engaged/qualified/converted/closed",
+                },
+            },
+            "required": [],
+        },
+        handler=list_my_leads,
+        permission_key="list_my_leads",
+        require_approval=False,
+    ))
+
+    register_tool(ToolSpec(
+        name="update_lead_status",
+        description=(
+            "更新线索的跟进状态和记录笔记。状态按顺序流转: "
+            "new(新发现) → contacted(已互动) → engaged(已私聊) → "
+            "qualified(已确认为有效线索) → converted(已转化) / closed(已关闭)。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "lead_id": {"type": "string", "description": "线索 ID"},
+                "new_status": {
+                    "type": "string",
+                    "enum": LEAD_STATUSES,
+                    "description": "新状态",
+                },
+                "note": {"type": "string", "description": "跟进笔记，记录本次跟进的要点"},
+            },
+            "required": ["lead_id", "new_status"],
+        },
+        handler=update_lead_status,
+        permission_key="update_lead_status",
+        require_approval=False,
+    ))
+
+    register_tool(ToolSpec(
+        name="engage_lead",
+        description=(
+            "在潜在线索的帖子或朋友圈下发表评论，进行首次互动。"
+            "评论应专业、自然、不咄咄逼人。系统会自动记录互动状态。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "lead_id": {"type": "string", "description": "线索 ID（从 scan_social_for_leads 获取）"},
+                "comment_text": {"type": "string", "description": "评论文案，应友好专业，不超过 200 字"},
+            },
+            "required": ["lead_id", "comment_text"],
+        },
+        handler=engage_lead,
+        permission_key="engage_lead",
+        require_approval=True,  # 需要人工确认
+    ))
+
+    register_tool(ToolSpec(
+        name="send_lead_dm",
+        description=(
+            "向潜在线索发送私聊消息，将关系从公域转到私域。"
+            "消息应个性化、有价值、不像是群发模板。"
+            "系统会自动创建私聊会话并记录互动状态。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "lead_id": {"type": "string", "description": "线索 ID"},
+                "message": {"type": "string", "description": "私聊消息内容，应个性化且提供价值"},
+            },
+            "required": ["lead_id", "message"],
+        },
+        handler=send_lead_dm,
+        permission_key="send_lead_dm",
+        require_approval=True,  # 需要人工确认
     ))
 
 

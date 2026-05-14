@@ -111,7 +111,7 @@ def test_finalize_agent_payload_maps_builder_draft():
             "description": "帮助内部团队查询 SOP",
             "welcome_message": "你好，我来帮你查 SOP。",
             "system_prompt": "你是一个 SOP 助手。",
-            "model_id": "gpt-4o-mini",
+            "model_id": "deepseek-v4-flash",
             "temperature": 0.2,
             "allowed_tools": {"search_knowledge_base": True},
             "selected_kb_ids": ["kb-1"],

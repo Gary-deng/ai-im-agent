@@ -29,6 +29,16 @@ interface PendingAction {
   status: string;
 }
 
+interface GroupMember {
+  user_id: string;
+  role: string;
+  joined_at: string;
+  nickname: string;
+  avatar_url: string;
+  member_type: "user" | "agent";
+  agent_desc?: string;
+}
+
 export function ChatRoute() {
   const { sendMessage, sendFeedback } = useChatSocket();
   const { activeConvId, setActiveConv, route } = useChatStore();
@@ -40,6 +50,14 @@ export function ChatRoute() {
   const [showNewPrivate, setShowNewPrivate] = useState(false);
   const [allUsers, setAllUsers] = useState<any[]>([]);
   const [loadingConvs, setLoadingConvs] = useState(false);
+
+  // 群成员面板
+  const [showMembers, setShowMembers] = useState(false);
+  const [groupMembers, setGroupMembers] = useState<GroupMember[]>([]);
+  const [loadingMembers, setLoadingMembers] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviteAgentOpen, setInviteAgentOpen] = useState(false);
+
   // 群聊智能总结
   const [summaryModal, setSummaryModal] = useState<{ open: boolean; text: string; loading: boolean }>({
     open: false, text: "", loading: false,
@@ -47,7 +65,6 @@ export function ChatRoute() {
 
   const activeConv = conversations.find((c) => c.id === activeConvId);
 
-  // 获取完整会话列表（包含私聊、群聊、Agent DM）
   const fetchConversations = async () => {
     setLoadingConvs(true);
     try {
@@ -89,16 +106,31 @@ export function ChatRoute() {
         };
       });
 
-      // 同时合并 Agent DM（从本地 agents store 中补充未建会话的 Agent）
       setConversations(mapped);
       if (!activeConvId && mapped.length > 0) {
         setActiveConv(mapped[0].id);
       }
     } catch (e) {
-      // 降级：仅从 agents 列表构建 Agent DM
       await fetchAgents();
     } finally {
       setLoadingConvs(false);
+    }
+  };
+
+  // 拉取群成员
+  const fetchGroupMembers = async () => {
+    if (!activeConv || activeConv.type !== "group" || !activeConv.group_id) {
+      setShowMembers(false);
+      return;
+    }
+    setLoadingMembers(true);
+    try {
+      const data = await api.get<any>(`/groups/${activeConv.group_id}`);
+      setGroupMembers(data.members || []);
+    } catch {
+      setGroupMembers([]);
+    } finally {
+      setLoadingMembers(false);
     }
   };
 
@@ -106,6 +138,14 @@ export function ChatRoute() {
     fetchAgents();
     fetchConversations();
   }, []);
+
+  useEffect(() => {
+    if (activeConv?.type === "group") {
+      fetchGroupMembers();
+    } else {
+      setShowMembers(false);
+    }
+  }, [activeConvId]);
 
   // 拉取待确认任务
   useEffect(() => {
@@ -119,7 +159,6 @@ export function ChatRoute() {
     });
   }, [agents.length]);
 
-  // 快速开启与 Agent 的对话
   const startAgentChat = async (agentId: string) => {
     try {
       const conv = await api.post<any>("/conversations/agent", { agent_id: agentId });
@@ -128,7 +167,6 @@ export function ChatRoute() {
     } catch {}
   };
 
-  // 发送消息
   const handleSend = (text: string) => {
     if (!activeConvId || !activeConv) return;
     sendMessage(text, activeConvId, {
@@ -138,7 +176,6 @@ export function ChatRoute() {
     });
   };
 
-  // 智能总结（群聊 + 私聊 + Agent DM）
   const handleSummary = async () => {
     if (!activeConv) return;
     setSummaryModal({ open: true, text: "", loading: true });
@@ -155,7 +192,6 @@ export function ChatRoute() {
     }
   };
 
-  // 开启私聊
   const handleStartPrivate = async (peerId: string) => {
     try {
       const conv = await api.post<any>("/conversations/private", { peer_user_id: peerId });
@@ -167,12 +203,49 @@ export function ChatRoute() {
     }
   };
 
+  // 群成员操作
+  const handleInviteMember = async (userId: string) => {
+    if (!activeConv?.group_id) return;
+    try {
+      await api.post(`/groups/${activeConv.group_id}/members`, { user_ids: [userId] });
+      fetchGroupMembers();
+    } catch (e: any) {
+      alert(e?.message || "邀请失败");
+    }
+  };
+
+  const handleInviteAgent = async (agentId: string) => {
+    if (!activeConv?.group_id) return;
+    try {
+      await api.post(`/groups/${activeConv.group_id}/members/agent`, { agent_id: agentId });
+      fetchGroupMembers();
+      setInviteAgentOpen(false);
+    } catch (e: any) {
+      alert(e?.message || "邀请 Agent 失败");
+    }
+  };
+
+  const handleRemoveMember = async (memberId: string) => {
+    if (!activeConv?.group_id) return;
+    if (!confirm("确定要移除该成员吗？")) return;
+    try {
+      await api.delete(`/groups/${activeConv.group_id}/members/${memberId}`);
+      fetchGroupMembers();
+    } catch (e: any) {
+      alert(e?.message || "移除失败");
+    }
+  };
+
   const fetchAllUsers = async () => {
     try {
       const users = await api.get<any[]>("/users");
       setAllUsers(users.filter((u) => u.id !== user?.id));
     } catch {}
   };
+
+  const isOwner = activeConv?.type === "group" && groupMembers.some(
+    (m) => m.user_id === user?.id && m.role === "owner"
+  );
 
   const typeIcon = (type: string) => {
     if (type === "agent") return "🤖";
@@ -207,7 +280,6 @@ export function ChatRoute() {
           </div>
         </div>
 
-        {/* 新建私聊弹出 */}
         {showNewPrivate && (
           <div className="inline-panel">
             <div className="inline-panel-header">
@@ -263,7 +335,6 @@ export function ChatRoute() {
           ))}
         </div>
 
-        {/* 快速访问 Agent DM */}
         {agents.filter((a) => a.status !== "deleted").some(
           (a) => !conversations.find((c) => c.agent_id === a.id)
         ) && (
@@ -300,15 +371,22 @@ export function ChatRoute() {
                   </div>
                 </div>
               </div>
-              {/* 智能总结按钮（群聊、私聊、Agent DM 均可用）*/}
               <div className="chat-header-actions">
+                {activeConv.type === "group" && (
+                  <button
+                    className={`btn-summary ${showMembers ? "active" : ""}`}
+                    onClick={() => { setShowMembers((v) => !v); fetchGroupMembers(); }}
+                    title="查看群成员"
+                  >
+                    👥 成员 ({groupMembers.length})
+                  </button>
+                )}
                 <button className="btn-summary" onClick={handleSummary} title="AI 智能总结本对话">
                   📋 智能总结
                 </button>
               </div>
             </div>
 
-            {/* 待确认任务卡片（Agent DM）*/}
             {activeConv.agent_id && pendingActions[activeConv.agent_id]?.map((action) => (
               <PendingActionCard
                 key={action.id}
@@ -324,6 +402,123 @@ export function ChatRoute() {
                 }}
               />
             ))}
+
+            {/* 群成员侧边栏 */}
+            {activeConv.type === "group" && showMembers && (
+              <div className="member-panel">
+                <div className="member-panel-header">
+                  <span>群成员 · {groupMembers.length} 人</span>
+                  <button className="close-btn" onClick={() => setShowMembers(false)}>✕</button>
+                </div>
+
+                {loadingMembers ? (
+                  <div className="member-panel-loading">加载中…</div>
+                ) : (
+                  <div className="member-list">
+                    {groupMembers.map((m) => (
+                      <div key={m.user_id} className="member-item">
+                        <div className={`member-avatar ${m.member_type}`}>
+                          {m.avatar_url ? (
+                            <img src={m.avatar_url} alt="" />
+                          ) : (
+                            <span>{(m.nickname || "?").charAt(0)}</span>
+                          )}
+                        </div>
+                        <div className="member-info">
+                          <span className="member-name">
+                            {m.nickname}
+                            {m.member_type === "agent" && <span className="agent-tag">AI</span>}
+                          </span>
+                          <span className="member-role">
+                            {m.role === "owner" ? "群主" : m.role === "agent" ? "AI 助手" : "成员"}
+                          </span>
+                        </div>
+                        {isOwner && m.role !== "owner" && (
+                          <button
+                            className="member-action-btn"
+                            onClick={() => handleRemoveMember(m.user_id)}
+                            title="移除成员"
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* 群主操作区 */}
+                {isOwner && (
+                  <div className="member-panel-actions">
+                    <button
+                      className="btn-sm btn-primary"
+                      onClick={() => { setInviteOpen(true); fetchAllUsers(); }}
+                    >
+                      + 邀请成员
+                    </button>
+                    <button
+                      className="btn-sm"
+                      onClick={() => setInviteAgentOpen(true)}
+                      style={{ marginLeft: 6 }}
+                    >
+                      🤖 拉 Agent
+                    </button>
+                  </div>
+                )}
+
+                {/* 邀请成员弹出 */}
+                {inviteOpen && (
+                  <div className="member-invite-panel">
+                    <div className="inline-panel-header">
+                      <span>邀请成员入群</span>
+                      <button className="close-btn" onClick={() => setInviteOpen(false)}>✕</button>
+                    </div>
+                    <div className="user-select-list" style={{ maxHeight: 200, overflowY: "auto" }}>
+                      {allUsers
+                        .filter((u) => !groupMembers.some((gm) => gm.user_id === u.id))
+                        .map((u) => (
+                          <div key={u.id} className="user-select-item" onClick={() => handleInviteMember(u.id)}>
+                            <div className="author-avatar-sm">
+                              {u.avatar_url ? <img src={u.avatar_url} alt="" /> : <span>{(u.nickname || "?").charAt(0)}</span>}
+                            </div>
+                            <span>{u.nickname}</span>
+                            <span style={{ marginLeft: "auto", color: "#667eea", fontSize: 12 }}>邀请</span>
+                          </div>
+                        ))}
+                      {allUsers.filter((u) => !groupMembers.some((gm) => gm.user_id === u.id)).length === 0 && (
+                        <p style={{ padding: 12, color: "#888", fontSize: 13 }}>没有可邀请的用户</p>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* 邀请 Agent 弹出 */}
+                {inviteAgentOpen && (
+                  <div className="member-invite-panel">
+                    <div className="inline-panel-header">
+                      <span>拉 Agent 入群（可 @召唤）</span>
+                      <button className="close-btn" onClick={() => setInviteAgentOpen(false)}>✕</button>
+                    </div>
+                    <div className="user-select-list" style={{ maxHeight: 200, overflowY: "auto" }}>
+                      {agents
+                        .filter((a) => a.status !== "deleted" && !groupMembers.some((gm) => gm.user_id === a.id))
+                        .map((a) => (
+                          <div key={a.id} className="user-select-item" onClick={() => handleInviteAgent(a.id)}>
+                            <div className="author-avatar-sm">
+                              {a.avatar_url ? <img src={a.avatar_url} alt="" /> : <span>{(a.name || "?").charAt(0)}</span>}
+                            </div>
+                            <span>{a.name}</span>
+                            <span style={{ marginLeft: "auto", color: "#7c3aed", fontSize: 12 }}>🤖 邀请</span>
+                          </div>
+                        ))}
+                      {agents.filter((a) => a.status !== "deleted" && !groupMembers.some((gm) => gm.user_id === a.id)).length === 0 && (
+                        <p style={{ padding: 12, color: "#888", fontSize: 13 }}>所有 Agent 已在群内</p>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             <MessageThread
               convId={activeConvId!}

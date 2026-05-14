@@ -146,12 +146,13 @@ async def publish_agent_moment(action_id: str, user_id: str = Depends(get_curren
 
     # 调用 LLM 生成内容（mock 或真实）
     from ..llm_client import get_client, has_real_llm
+    from ..config import settings
     content = payload.get("prompt", "（Agent 生成内容）")
     if has_real_llm():
         try:
             client = get_client()
             resp = await client.chat.completions.create(
-                model="gpt-4o-mini",
+                model=settings.OPENAI_MODEL,
                 messages=[
                     {"role": "system", "content": "你是运营助手，擅长撰写朋友圈营销文案，语言活泼，带 emoji，不超过150字。"},
                     {"role": "user", "content": f"请生成一条朋友圈文案，主题：{content}"},

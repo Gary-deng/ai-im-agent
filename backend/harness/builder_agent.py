@@ -180,9 +180,9 @@ def get_builder_agent_config() -> dict[str, Any]:
         "name": "Agent Builder",
         "description": "帮助用户通过对话整理需求并生成 Agent 草案。",
         "system_prompt": "",
-        "model_id": "gpt-4o-mini",
+        "model_id": "deepseek-v4-flash",
         "temperature": 0.2,
-        "max_tokens": 700,
+        "max_tokens": 4000,
         "tools_config": {
             "builder_list_agent_templates": True,
             "builder_list_available_tools": True,
@@ -206,14 +206,33 @@ def _tool_meta(tool_key: str) -> dict[str, Any] | None:
 
 
 def _recommend_template(msg: str, lower_msg: str) -> str | None:
-    if "客服" in msg or "support" in lower_msg or "sop" in lower_msg or "faq" in lower_msg:
-        return "customer_service"
-    if "销售" in msg or "客户" in msg or "线索" in msg:
-        return "sales"
-    if "运营" in msg or "文案" in msg or "活动" in msg:
-        return "operations"
-    if "总结" in msg or "纪要" in msg or "待办" in msg:
-        return "summary"
+    """仅当用户需求与模板高度匹配时才推荐，避免误匹配。"""
+    scores: dict[str, int] = {}
+    # customer_service: 客服、投诉、SOP、FAQ
+    if "客服" in msg or "投诉" in msg or "退款" in msg:
+        scores["customer_service"] = scores.get("customer_service", 0) + 2
+    if "sop" in lower_msg or "faq" in lower_msg:
+        scores["customer_service"] = scores.get("customer_service", 0) + 1
+    # sales: 销售、线索、客户跟进
+    if "销售" in msg or "线索" in msg:
+        scores["sales"] = scores.get("sales", 0) + 2
+    if "客户" in msg and "客服" not in msg:
+        scores["sales"] = scores.get("sales", 0) + 1
+    # operations: 运营、文案、活动、发朋友圈/广场
+    if "运营" in msg or "文案" in msg:
+        scores["operations"] = scores.get("operations", 0) + 2
+    if "活动" in msg or "发圈" in msg or "发朋友圈" in msg or "发广场" in msg:
+        scores["operations"] = scores.get("operations", 0) + 1
+    # summary: 总结、纪要、待办、群聊总结
+    if "总结" in msg or "纪要" in msg:
+        scores["summary"] = scores.get("summary", 0) + 2
+    if "待办" in msg:
+        scores["summary"] = scores.get("summary", 0) + 1
+
+    # 只推荐得分 ≥2 的模板，避免弱匹配
+    best = max(scores, key=scores.get) if scores else None
+    if best and scores[best] >= 2:
+        return best
     return None
 
 

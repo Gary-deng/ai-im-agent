@@ -12,8 +12,8 @@ def chunk_text(
     按字符数分块（中文 1 字符 ≈ 1 token，英文按单词估算）。
     返回 chunk 字符串列表。
     """
-    size = chunk_size or settings.KB_CHUNK_SIZE
-    ovlp = overlap or settings.KB_CHUNK_OVERLAP
+    size = chunk_size if chunk_size is not None else settings.KB_CHUNK_SIZE
+    ovlp = overlap if overlap is not None else settings.KB_CHUNK_OVERLAP
     step = max(size - ovlp, 1)
 
     chunks = []

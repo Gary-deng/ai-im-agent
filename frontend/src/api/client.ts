@@ -206,6 +206,79 @@ class ApiClient {
     return res.json();
   }
 
+  /**
+   * SSE 流式 POST：用于 LLM 流式输出场景。
+   * - onDelta(text): 每收到一段增量内容时回调（你应该把它累加到 state 里）
+   * - 服务端约定：每条事件格式为 `data: {"delta": "..."}\n\n`，结束发送 `data: [DONE]\n\n`，
+   *   出错时发送 `data: {"error": "..."}\n\n` 后再 `[DONE]`
+   */
+  async postStream(
+    url: string,
+    body: any,
+    onDelta: (text: string) => void,
+    options?: { timeout?: number; signal?: AbortSignal },
+  ): Promise<void> {
+    const headers = this.buildHeaders(options);
+    const controller = new AbortController();
+    const timeoutMs = options?.timeout ?? 120000;
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    const signal = options?.signal ?? controller.signal;
+
+    try {
+      const response = await fetch(`${this.baseUrl}${url}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal,
+      });
+      if (!response.ok) {
+        const errText = await response.text().catch(() => response.statusText);
+        if (response.status === 401) {
+          localStorage.removeItem("access_token");
+          localStorage.removeItem("auth-store");
+          window.location.href = "/login";
+        }
+        throw new Error(`HTTP ${response.status}: ${errText.slice(0, 200)}`);
+      }
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error("浏览器不支持流式读取");
+      const decoder = new TextDecoder("utf-8");
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        // SSE 帧以 \n\n 分隔
+        const frames = buffer.split("\n\n");
+        buffer = frames.pop() ?? "";
+        for (const frame of frames) {
+          const line = frame.trim();
+          if (!line.startsWith("data:")) continue;
+          const payload = line.slice(5).trim();
+          if (payload === "[DONE]") return;
+          try {
+            const evt = JSON.parse(payload);
+            if (evt.error) throw new Error(evt.error);
+            if (evt.delta) onDelta(evt.delta);
+          } catch (e) {
+            // 解析失败一般是 chunk 还没拼完整，下一帧再拼
+            if (e instanceof Error && e.message && !e.message.startsWith("Unexpected")) {
+              throw e;
+            }
+          }
+        }
+      }
+    } catch (e: any) {
+      if (e?.name === "AbortError") {
+        throw new Error(`请求超时 (${timeoutMs}ms)`);
+      }
+      throw e;
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
   // WebSocket 连接地址
   wsUrl(): string {
     const token = this.getAuthToken();
