@@ -10,10 +10,17 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6)
 ![License](https://img.shields.io/badge/License-MIT-yellow)
 
+<p align="center">
+  <img src="docs/screenshots/02-chat.png" alt="聊天主界面" width="720" />
+  <br /><em>聊天主界面：私聊 / 群聊 / Agent 对话与审批流</em>
+</p>
+
 ---
 
 ## 目录
 
+- [界面预览](#界面预览)
+- [Agent 场景演示](#agent-场景演示)
 - [功能概览](#功能概览)
 - [技术架构](#技术架构)
 - [快速开始](#快速开始)
@@ -25,13 +32,113 @@
 
 ---
 
+## 界面预览
+
+> 以下截图来自本地开发环境（`npm run dev` + `uvicorn`），已填充演示数据。你可运行 `python scripts/capture_readme_screenshots.py` 自行重新生成。
+
+### 登录与 IM 主流程
+
+| 登录 / 注册 | 聊天 | 通讯录 |
+|:---:|:---:|:---:|
+| ![登录](docs/screenshots/01-login.png) | ![聊天](docs/screenshots/02-chat.png) | ![通讯录](docs/screenshots/03-contacts.png) |
+
+| 朋友圈 | 广场 | 智能总结 |
+|:---:|:---:|:---:|
+| ![朋友圈](docs/screenshots/04-moments.png) | ![广场](docs/screenshots/05-plaza.png) | ![智能总结](docs/screenshots/06-smart-summary.png) |
+
+**怎么用：**
+
+1. **登录页**：邮箱注册 / 登录，风格与主应用一致。
+2. **聊天**：左侧会话列表，右侧消息流；与 Agent 私聊、群聊、@Agent 均可；高风险操作会弹出「待审批」卡片。
+3. **通讯录**：查看用户与 Agent 好友，快速发起私聊。
+4. **朋友圈 / 广场**：UGC 内容与运营、销售 Agent 的发布 / 线索扫描场景。
+5. **智能总结**：选择群会话，一键生成结构化纪要（结论 / 待办 / 风险）。
+
+### Agent 工作台
+
+| Agent 列表 | 新建 Agent（模板向导） |
+|:---:|:---:|
+| ![Agent 列表](docs/screenshots/07-agent-list.png) | ![新建 Agent](docs/screenshots/08-agent-create.png) |
+
+| 总结 Agent · 配置 | 销售 Agent · 配置 | 运营 Agent · 配置 |
+|:---:|:---:|:---:|
+| ![总结 Agent](docs/screenshots/09-agent-summary-config.png) | ![销售 Agent](docs/screenshots/10-agent-sales-config.png) | ![运营 Agent](docs/screenshots/11-agent-operations-config.png) |
+
+| 销售 Agent · 试用对话 | 知识库管理 |
+|:---:|:---:|
+| ![试用对话](docs/screenshots/12-agent-sales-playground.png) | ![知识库](docs/screenshots/13-agent-kb.png) |
+
+**Agent 详情页五个 Tab：**
+
+| Tab | 作用 |
+|-----|------|
+| ⚙️ 配置 | 系统提示词、模型、温度、工具权限（中文友好名称） |
+| 📚 知识库 | 上传 PDF / DOCX / TXT，供 RAG 检索 |
+| 📋 日志 | 调用记录与路由路径 |
+| 📊 分析 | 调用量、延迟、反馈统计 |
+| 🧪 试用对话 | 流式试跑，无需离开配置页 |
+
+---
+
+## Agent 场景演示
+
+内置四类业务模板，创建时即可看到完整默认提示词与工具权限，开箱即用。
+
+### 总结 Agent
+
+![总结 Agent 配置](docs/screenshots/09-agent-summary-config.png)
+
+| 能力 | 说明 |
+|------|------|
+| 典型入口 | 聊天页群聊 →「智能总结」；或与总结 Agent 私聊 |
+| 核心工具 | 对话总结、用户画像 |
+| 演示话术 | 「帮我总结产品研发群最近 50 条消息的重点和待办」 |
+| 输出形态 | 结论 / 待办 / 风险 / 未决问题，结构化 Markdown |
+
+### 销售 Agent
+
+![销售 Agent 配置](docs/screenshots/10-agent-sales-config.png)
+
+| 能力 | 说明 |
+|------|------|
+| 线索发现 | `scan_social_for_leads` 扫描广场帖、朋友圈，按意向关键词打分 |
+| 互动跟进 | `engage_lead` 在帖子下评论（需人工审批） |
+| 私域沉淀 | `send_lead_dm` 发起私聊并创建会话（需人工审批） |
+| 漏斗管理 | `list_my_leads` / `update_lead_status` 跟踪 new → contacted → engaged → converted |
+
+**推荐体验路径：**
+
+```
+1. 对销售 Agent 说：「扫描广场和朋友圈，找最近有采购意向的线索」
+2. 查看线索列表，选高分线索
+3. 生成评论文案 → 在 UI 中批准 → 广场/朋友圈出现互动
+4. 生成私聊邀请 → 批准 → 通讯录出现新私聊会话
+```
+
+![销售 Agent 试用对话](docs/screenshots/12-agent-sales-playground.png)
+
+### 运营 Agent
+
+![运营 Agent 配置](docs/screenshots/11-agent-operations-config.png)
+
+| 能力 | 说明 |
+|------|------|
+| 内容生成 | 活动方案、朋友圈文案、广场帖子 |
+| 发布渠道 | `post_to_moments` / `post_to_plaza`（均需人工审批） |
+| 演示话术 | 「根据我们新品发布写一条朋友圈，语气专业但亲切」 |
+| 审批后效果 | 内容出现在「朋友圈」或「广场」Feed |
+
+### 自定义 Agent
+
+通过「新建 Agent → 自定义」或 Builder 对话创建；配置界面与模板 Agent 相同，工具与提示词完全可调。
+
+---
+
 ## 功能概览
 
 | 模块 | 功能 |
 |------|------|
 | 💬 **即时通讯** | 私聊、群聊、未读提醒、消息历史 |
-| 💬 **群成员管理** | 群成员列表、邀请/移除成员、Agent 入群、@召唤 |
-| 💬 **Builder 对话创建** | 两种自定义模式：手动配置 / AI 对话引导，自动生成 Prompt |
 | 🤖 **多 Agent** | 模板创建、系统提示词、工具权限、每日配额 |
 | 🧠 **混合路由** | 低延迟快速路径 vs 完整 Agent 循环，自动分流 |
 | 📚 **知识库 RAG** | 上传 PDF/DOCX/TXT，Embedding 检索增强回答 |
@@ -104,7 +211,7 @@
 ### 1. 克隆项目
 
 ```bash
-git clone https://github.com/你的用户名/ai-im-agent.git
+git clone https://github.com/Gary-deng/ai-im-agent.git
 cd ai-im-agent
 ```
 
@@ -124,12 +231,12 @@ cp backend/.env.example backend/.env
 # OpenAI 官方
 OPENAI_API_KEY=sk-xxxxxxxxxxxxxxxx
 OPENAI_BASE_URL=https://api.openai.com/v1
-OPENAI_MODEL=gpt-4o-mini
+OPENAI_MODEL=deepseek-v4-flash
 
 # 或国内中转（智谱、硅基流动、DeepSeek 等兼容 OpenAI 接口均可）
 # OPENAI_API_KEY=你的key
-# OPENAI_BASE_URL=https://api.deepseek.com/v1
-# OPENAI_MODEL=deepseek-chat
+# OPENAI_BASE_URL=https://api.deepseek.com
+# OPENAI_MODEL=deepseek-v4-flash
 ```
 
 > **注意**：不填 `OPENAI_API_KEY` 时系统自动切换 Mock 模式，前端会显示黄色提示条，Agent 回复为模拟内容，其余功能正常可用。
@@ -157,7 +264,23 @@ npm run dev
 
 ### 5. 初始化演示数据（可选）
 
-注册账号登录后，在 Agent 页面点击「演示数据 Seed」按钮，可一键生成用户、Agent、朋友圈、广场等示例内容。
+注册账号登录后，在 **Agent** 页面点击 **「演示数据 Seed」**，可一键生成：
+
+- 4 个演示群 + 4 路私聊（合计 **340+** 条消息）
+- 10 条朋友圈、12 条广场帖子
+- 演示用户 `alice@demo.com` 等（密码 `demo1234`）
+
+也可调用 API：`POST /demo/seed`（需 JWT）。
+
+### 6. 重新生成 README 截图（可选）
+
+前后端启动后执行：
+
+```bash
+python scripts/capture_readme_screenshots.py
+```
+
+脚本会自动注册演示账号、填充数据、创建三类模板 Agent，并将 PNG 输出到 `docs/screenshots/`。
 
 ---
 
@@ -261,8 +384,8 @@ git ls-files | xargs grep -lE "sk-[A-Za-z0-9]{40,}|AKIA[0-9A-Z]{16}|-----BEGIN.*
 |------|--------|------|
 | `OPENAI_API_KEY` | 空（Mock 模式）| LLM API Key |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | 支持任意兼容 OpenAI 接口的中转 |
-| `OPENAI_MODEL` | `gpt-4o-mini` | Agent Loop 使用的模型 |
-| `FAST_MODEL` | `gpt-4o-mini` | 快速路径使用的模型 |
+| `OPENAI_MODEL` | `deepseek-v4-flash` | Agent Loop 使用的模型 |
+| `FAST_MODEL` | `deepseek-v4-flash` | 快速路径使用的模型 |
 | `FAST_PATH_CONFIDENCE_THRESHOLD` | `0.85` | 路由置信度阈值，越高越倾向走 Agent Loop |
 | `JWT_SECRET` | `dev-secret-...` | **生产环境务必修改** |
 | `SERPER_API_KEY` | 空 | 联网搜索（Serper.dev），不填则 mock |
